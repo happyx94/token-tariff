@@ -1,0 +1,47 @@
+// Compile-only checks against the built type declarations.
+import {
+  getUsage,
+  estimateCost,
+  getModel,
+  type ModelInfo,
+  type CostBreakdown,
+  type UsageData,
+} from "token-tariff";
+import { createTariff, fromModelsDev, type Catalog } from "token-tariff/core";
+
+// The exact call AI Elements' Context component makes.
+const modelId: string = "openai:gpt-5";
+const costUSD: number | undefined = getUsage({
+  modelId,
+  usage: { input: 10, output: 20 },
+}).costUSD?.totalUSD;
+
+const reasoningCost: number | undefined = getUsage({ modelId, usage: { reasoningTokens: 5 } }).costUSD?.totalUSD;
+const cacheCost: number | undefined = getUsage({ modelId, usage: { cacheReads: 5, input: 0, output: 0 } }).costUSD
+  ?.totalUSD;
+
+// AI SDK LanguageModelUsage-shaped object.
+const sdkUsage = {
+  inputTokens: 10,
+  inputTokenDetails: { noCacheTokens: 5, cacheReadTokens: 5, cacheWriteTokens: undefined },
+  outputTokens: 3,
+  outputTokenDetails: { textTokens: 1, reasoningTokens: 2 },
+  totalTokens: 13,
+};
+// Interface-typed usage (like the OpenAI SDK's CompletionUsage) must be accepted too.
+interface ChatUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+const chatUsage: ChatUsage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 };
+const c3: CostBreakdown = estimateCost({ modelId, usage: chatUsage });
+const c: CostBreakdown = estimateCost({ modelId, usage: sdkUsage });
+const c2: CostBreakdown = estimateCost(modelId, sdkUsage);
+const u: UsageData = getUsage(modelId, { input: 1, output: 1 });
+const m: ModelInfo | undefined = getModel("anthropic/claude-sonnet-4.5");
+const cat: Catalog = fromModelsDev({ x: { id: "x", models: {} } });
+const t = createTariff(cat);
+const n: number | undefined = t.getContext({ modelId }).maxTotal;
+
+export { c3, costUSD, reasoningCost, cacheCost, c, c2, u, m, n };

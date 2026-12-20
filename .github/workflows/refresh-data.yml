@@ -1,0 +1,91 @@
+name: Refresh model data
+
+# Daily: pull models.dev, validate, test. When the data changed and NPM_TOKEN is
+# set, bump the patch version, commit, tag and publish. Without NPM_TOKEN it only
+# validates and reports; nothing is committed, tagged or published.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'happyx94/token-tariff'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      # Fails the run (and writes nothing) on malformed upstream data or a
+      # suspiciously large change. Fix by hand, or run with --force locally.
+      - name: Update data
+        id: data
+        run: node scripts/update-data.mjs
+
+      - name: Test
+        if: steps.data.outputs.changed == 'true'
+        run: npm test
+
+      - name: Check NPM_TOKEN
+        id: token
+        if: steps.data.outputs.changed == 'true'
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Model data changed, but NPM_TOKEN is not set. Skipping commit, tag and publish."
+            git diff --stat -- data/catalog.json
+          fi
+
+      - name: Bump, commit and tag
+        id: bump
+        if: steps.data.outputs.changed == 'true' && steps.token.outputs.ok == 'true'
+        run: |
+          if git diff --quiet -- data/catalog.json; then
+            echo "No diff in data/catalog.json"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          npm version patch --no-git-tag-version
+          VERSION="v$(node -p "require('./package.json').version")"
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            echo "::error::tag $VERSION already exists"
+            exit 1
+          fi
+          git add data/catalog.json package.json package-lock.json
+          git commit -m "Update model data ($VERSION)"
+          git tag -a "$VERSION" -m "$VERSION"
+          git push --atomic origin HEAD:main "$VERSION"
+          echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: refresh
+    if: needs.refresh.outputs.tag != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.refresh.outputs.tag }}
+    secrets: inherit
