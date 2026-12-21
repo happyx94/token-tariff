@@ -1,8 +1,7 @@
 name: Refresh model data
 
-# Daily: pull models.dev, validate, test. When the data changed and NPM_TOKEN is
-# set, bump the patch version, commit, tag and publish. Without NPM_TOKEN it only
-# validates and reports; nothing is committed, tagged or published.
+# Daily: pull models.dev, validate, test. When the data changed, bump the patch
+# version, commit, tag, then dispatch release.yml to publish to npm.
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -44,22 +43,9 @@ jobs:
         if: steps.data.outputs.changed == 'true'
         run: npm test
 
-      - name: Check NPM_TOKEN
-        id: token
-        if: steps.data.outputs.changed == 'true'
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -n "$NPM_TOKEN" ]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Model data changed, but NPM_TOKEN is not set. Skipping commit, tag and publish."
-            git diff --stat -- data/catalog.json
-          fi
-
       - name: Bump, commit and tag
         id: bump
-        if: steps.data.outputs.changed == 'true' && steps.token.outputs.ok == 'true'
+        if: steps.data.outputs.changed == 'true'
         run: |
           if git diff --quiet -- data/catalog.json; then
             echo "No diff in data/catalog.json"
@@ -82,10 +68,12 @@ jobs:
   release:
     needs: refresh
     if: needs.refresh.outputs.tag != ''
+    runs-on: ubuntu-latest
     permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/release.yml
-    with:
-      tag: ${{ needs.refresh.outputs.tag }}
-    secrets: inherit
+      actions: write
+    steps:
+      - name: Dispatch release.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.refresh.outputs.tag }}
+        run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG"
