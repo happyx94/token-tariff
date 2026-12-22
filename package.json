@@ -1,6 +1,6 @@
 {
   "name": "token-tariff",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "LLM model prices and context limits with cost helpers. Drop-in for tokenlens, data refreshed daily from models.dev.",
   "license": "Apache-2.0",
   "author": "Lu Labs",
