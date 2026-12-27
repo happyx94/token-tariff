@@ -1,6 +1,8 @@
-import { lookupInProvider, lookupModel, listCatalogModels, toCatalog } from "./catalog.js";
+import { hasProvider, lookupInProvider, lookupModel, listCatalogModels, toCatalog } from "./catalog.js";
 import { costFor, promptTokens, toBuckets } from "./cost.js";
+import { usageWithMetadata } from "./metadata.js";
 import { gatewayRoute, reportedCost } from "./reported.js";
+import { stepMetadata, stepModelIds, stepNumber, stepsOf, sumSteps } from "./steps.js";
 import type {
   Catalog,
   CatalogLike,
@@ -8,6 +10,11 @@ import type {
   ContextData,
   CostBreakdown,
   ModelInfo,
+  StepCost,
+  StepLike,
+  StepsCost,
+  StepsCostOptions,
+  StepsInput,
   TokenCosts,
   UsageData,
   UsageInput,
@@ -48,6 +55,20 @@ type UsageArgs = ModelArgs & {
 };
 type ContextArgs = UsageArgs & { reserveOutput?: number };
 
+/** Prices steps as they finish. Use one tracker per call, or `reset()` between calls. */
+export interface StepCostTracker {
+  /** Pass as `onStepFinish` (AI SDK 4 to 7) or `onStepEnd` (AI SDK 7). */
+  onStepFinish: (step: StepLike) => void;
+  /** Price one step and keep it. Returns that step's cost. */
+  add(step: StepLike): StepCost;
+  /** Steps priced so far. */
+  readonly steps: readonly StepCost[];
+  /** Totals over the steps priced so far, same shape as `estimateStepsCost`. */
+  total(): StepsCost;
+  /** Forget the steps priced so far. */
+  reset(): void;
+}
+
 export interface Tariff {
   /** Look up a model. Returns undefined for unknown ids. */
   getModel(modelId: string, opts?: CatalogOptions): ModelInfo | undefined;
@@ -59,6 +80,15 @@ export interface Tariff {
    */
   estimateCost(args: UsageArgs): CostBreakdown;
   estimateCost(modelId: string, usage: UsageInput, catalog?: CatalogLike): CostBreakdown;
+  /**
+   * Cost of a multi-step AI SDK call (tool loops, agents), priced step by step with each step's
+   * own model, usage and provider metadata. Takes a `generateText` result, `await result.steps` from
+   * `streamText`, an `onFinish` event, a `steps` array, or a single step. `usage` / `totalUsage` are not
+   * read when `steps` is there, so nothing is counted twice on any AI SDK version.
+   */
+  estimateStepsCost(input: StepsInput, opts?: StepsCostOptions): StepsCost;
+  /** Running cost for `onStepFinish`. */
+  createStepCostTracker(opts?: StepsCostOptions): StepCostTracker;
   /** tokenlens-compatible: context limits for a model. */
   getContext(args: ModelArgs): ContextData;
   getContext(modelId: string, catalog?: CatalogLike): ContextData;
@@ -158,7 +188,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
 
   const priced = (modelId: string, usage: UsageInput, c: Catalog | undefined, providerMetadata?: unknown) => {
     const { m, pricedAs } = served(modelId, c, providerMetadata);
-    const res = costFor(m, usage);
+    const res = costFor(m, providerMetadata ? usageWithMetadata(usage, providerMetadata) : usage);
     if (pricedAs && res.totalUSD !== undefined) res.pricedAs = pricedAs;
     const reported = reportedCost(usage, providerMetadata);
     if (reported) res.reported = reported;
@@ -169,6 +199,90 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     if (typeof a === "string") return priced(a, usage, pick(catalog)).res;
     return priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata).res;
   }) as Tariff["estimateCost"];
+
+  /** Model to price a step with: the first that has prices, else the first that was found. */
+  const stepModel = (step: StepLike, c: Catalog | undefined, fallback?: string) => {
+    if (!c) return undefined;
+    const ids = stepModelIds(step);
+    const { responseModelId: rm, requestModelId: mm } = ids;
+    // AI Gateway names the upstream model in the id itself ("anthropic/claude-sonnet-4").
+    const provider = ids.provider && !/^gateway(\.|$)/i.test(ids.provider) ? ids.provider : undefined;
+    const tries: Array<() => ModelInfo | undefined> = [];
+    if (provider && hasProvider(c, provider)) {
+      // AI SDK 6 and later: stay inside the step's provider, even for ids like "openai/gpt-oss-120b".
+      if (rm) tries.push(() => lookupInProvider(c, provider, rm));
+      if (mm) tries.push(() => lookupInProvider(c, provider, mm));
+    } else if (mm) {
+      tries.push(() => find(mm, c));
+    } else if (rm) {
+      // AI SDK 4 and 5 steps only carry the response id. A fallback model sets the provider.
+      const fb = fallback ? find(fallback, c) : undefined;
+      if (fb) tries.push(() => lookupInProvider(c, fb.provider, rm));
+      else tries.push(() => find(rm, c));
+    }
+    if (fallback) tries.push(() => find(fallback, c));
+    let first: ModelInfo | undefined;
+    for (const t of tries) {
+      const m = t();
+      if (m?.pricing) return m;
+      first ??= m;
+    }
+    return first;
+  };
+
+  /** A step with missing or non-finite token counts (AI SDK 4 streams can report NaN) is left unpriced. */
+  const badUsage = (usage: unknown): boolean => {
+    if (!usage || typeof usage !== "object") return true;
+    return Object.values(usage as Record<string, unknown>).some((v) => typeof v === "number" && !Number.isFinite(v));
+  };
+
+  const priceStep = (step: StepLike, index: number, c: Catalog | undefined, fallback?: string): StepCost => {
+    const m = stepModel(step, c, fallback);
+    const usage = (step as { usage?: UsageInput } | null)?.usage;
+    // With no model found, gateway routing can still name one the catalog has.
+    const { m: used, res } = priced(m?.id ?? "", usage, c, stepMetadata(step));
+    const model = m?.id ?? used?.id;
+    const out: StepCost = { step: stepNumber(step, index), ...(model ? { model } : {}), ...res };
+    if (badUsage(usage)) {
+      const reported = out.reported;
+      for (const k of Object.keys(out) as Array<keyof StepCost>) if (k.endsWith("USD") || k === "pricedAs") delete out[k];
+      if (reported) out.reported = reported;
+    }
+    return out;
+  };
+
+  const estimateStepsCost: Tariff["estimateStepsCost"] = (input, opts) => {
+    const c = pick(undefined, opts);
+    return sumSteps(stepsOf(input).map((s, i) => priceStep(s, i, c, opts?.modelId)));
+  };
+
+  const createStepCostTracker: Tariff["createStepCostTracker"] = (opts) => {
+    let steps: StepCost[] = [];
+    let c: Catalog | undefined;
+    let resolved = false;
+    const add = (step: StepLike) => {
+      if (!resolved) {
+        c = pick(undefined, opts);
+        resolved = true;
+      }
+      const cost = priceStep(step, steps.length, c, opts?.modelId);
+      steps.push(cost);
+      return cost;
+    };
+    return {
+      add,
+      onStepFinish: (step) => {
+        add(step);
+      },
+      get steps() {
+        return steps.slice();
+      },
+      total: () => sumSteps(steps.slice()),
+      reset: () => {
+        steps = [];
+      },
+    };
+  };
 
   const contextOf = (m: ModelInfo | undefined): ContextData => {
     const inputMax = m?.limits.input;
@@ -290,6 +404,8 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     getModel,
     listModels,
     estimateCost,
+    estimateStepsCost,
+    createStepCostTracker,
     getContext,
     getUsage,
     getTokenCosts,

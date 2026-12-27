@@ -74,3 +74,39 @@ void src;
 void pricedAs;
 void r2;
 void lp;
+// Multi-step pricing with AI SDK-shaped results (readonly, like the SDK's own types).
+import { estimateStepsCost, createStepCostTracker } from "token-tariff";
+import type { StepsCost, StepCost, StepLike, StepCostTracker } from "token-tariff/core";
+interface SdkStep {
+  readonly stepNumber: number;
+  readonly model: { readonly provider: string; readonly modelId: string };
+  readonly usage: typeof sdkUsage;
+  readonly response: { readonly id: string; readonly modelId: string; readonly timestamp: Date };
+  readonly providerMetadata: Record<string, Record<string, unknown>> | undefined;
+  readonly text: string;
+}
+interface SdkResult {
+  readonly usage: typeof sdkUsage;
+  readonly totalUsage: typeof sdkUsage;
+  readonly steps: Array<SdkStep>;
+}
+declare const sdkResult: SdkResult;
+const sc: StepsCost = estimateStepsCost(sdkResult, { modelId });
+const sc2: StepsCost = estimateStepsCost(sdkResult.steps);
+const one: StepCost = sc.steps[0];
+const unpriced: number[] = sc.unpriced;
+const repTotal: number | undefined = sc.reported?.totalUSD;
+const tracker: StepCostTracker = createStepCostTracker();
+const onStep: (step: SdkStep) => PromiseLike<void> | void = tracker.onStepFinish;
+const added: StepCost = tracker.add(sdkResult.steps[0]);
+void added;
+// A streamText result has `steps` as a promise and must not type-check.
+// @ts-expect-error
+estimateStepsCost({ steps: Promise.resolve(sdkResult.steps) });
+const sl: StepLike = sdkResult.steps[0];
+void sc2;
+void one;
+void unpriced;
+void repTotal;
+void onStep;
+void sl;

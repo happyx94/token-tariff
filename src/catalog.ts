@@ -337,6 +337,11 @@ function lookupId(catalog: Catalog, id: string): ModelInfo | undefined {
   return undefined;
 }
 
+/** True when the catalog knows this provider (aliases and dotted AI SDK provider names included). */
+export function hasProvider(catalog: Catalog, provider: string): boolean {
+  return typeof provider === "string" && !!resolveProvider(provider.trim().toLowerCase(), getIndex(catalog));
+}
+
 export function listCatalogModels(catalog: Catalog, filter?: { provider?: string }): ModelInfo[] {
   const idx = getIndex(catalog);
   const out: ModelInfo[] = [];

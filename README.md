@@ -24,6 +24,8 @@ estimateCost({ modelId: "openai:gpt-4o", usage: result.usage });
 // { inputUSD, outputUSD, reasoningUSD, cacheReadUSD, cacheWriteUSD, totalUSD }
 ```
 
+For AI SDK calls that can take more than one step (tools, `stopWhen`, agents), use `estimateStepsCost(result)` below. On AI SDK 5 and 6, `result.usage` is only the last step.
+
 `usage` can be an AI SDK `LanguageModelUsage` object, a raw OpenAI (chat or responses), OpenRouter, Anthropic or Gemini usage object, or explicit buckets:
 
 ```ts
@@ -45,7 +47,7 @@ Cache writes are priced by lifetime when the usage says which one was used:
 
 With explicit buckets, pass `cacheWrites1h` or `cacheWrites12h` as the part of `cacheWrites` that went to the longer cache. To use your own prices, set `cacheWrite1h` / `cacheWrite12h` in a model's `pricing`.
 
-AI SDK usage only gives a total for cache writes. On AI SDK 6 and later, `result.usage.raw` carries the provider's own usage, and the lifetime split is read from there (Anthropic, OpenAI responses, Bedrock). `totalUsage` from a multi-step call drops `raw`, so price each step's `usage` (`result.steps`) if you use 1h or 12h caching.
+AI SDK usage only gives a total for cache writes. On AI SDK 6 and later, `result.usage.raw` carries the provider's own usage, and the lifetime split is read from there (Anthropic, OpenAI responses, Bedrock). Summed usage from a multi-step call drops `raw`, so use `estimateStepsCost` if you use 1h or 12h caching.
 
 `breakdownTokens()` returns `cacheWrites1h` / `cacheWrites12h` when there are any, and its output can be passed back in as explicit buckets.
 
@@ -78,7 +80,43 @@ estimateCost({
 
 When AI Gateway routing says another provider served the call (say `bedrock` for an Anthropic model), the computed cost uses that provider's price if the catalog has the exact model, and `pricedAs` names it. Otherwise the model id is priced as given. `reportedCost(usage, providerMetadata)` returns just the reported part.
 
-OpenRouter chat usage is read as OpenAI-style usage: `cached_tokens` and `cache_write_tokens` are taken out of `prompt_tokens`, and `cache_write_tokens_details.ttl_12h_tokens` is priced as a 12h write. `providerMetadata.openrouter.usage` works as `usage` too. As with the cache split, `providerMetadata` belongs to one step, so price `result.steps` one by one for multi-step calls.
+OpenRouter chat usage is read as OpenAI-style usage: `cached_tokens` and `cache_write_tokens` are taken out of `prompt_tokens`, and `cache_write_tokens_details.ttl_12h_tokens` is priced as a 12h write. `providerMetadata.openrouter.usage` works as `usage` too. As with the cache split, `providerMetadata` belongs to one step, so use `estimateStepsCost` for multi-step calls.
+
+### Multi-step calls (AI SDK)
+
+A tool loop or agent run makes several model calls, and each step can use a different model, cache and provider. `estimateStepsCost` prices every step on its own and adds them up:
+
+```ts
+import { estimateStepsCost } from "token-tariff";
+
+const result = await generateText({ model, tools, stopWhen: stepCountIs(5), prompt });
+const cost = estimateStepsCost(result);
+// {
+//   totalUSD, inputUSD, outputUSD, reasoningUSD, cacheReadUSD, cacheWriteUSD,
+//   steps: [{ step: 0, model: "anthropic:claude-haiku-4-5", totalUSD, ... }, ...],
+//   unpriced: [],                                     steps with no known model or price
+//   reported: { totalUSD, marketUSD },                gateway figures, summed over steps
+// }
+```
+
+It takes a `generateText` result, `await`ed `streamText` steps (`{ steps: await result.steps }`), the `onFinish` event, a `steps` array or one step. It works the same on AI SDK 4 through 7:
+
+- The result's `usage` and `totalUsage` are not read. AI SDK 4 and 7 put the sum of all steps in `usage`, 5 and 6 put the last step there and the sum in `totalUsage`. Summing per step sidesteps that, and keeps what summed usage loses: each step's model, provider metadata, `raw` cache split and long-context tier.
+- Each step's model comes from the step: on AI SDK 6 and later, `response.modelId` and then `model.modelId`, both looked up in the step's own provider. On 4 and 5 steps don't name a provider, so pass `{ modelId }` (say `groq:openai/gpt-oss-120b`): its provider is used to look up `response.modelId`, and it is the fallback for steps that don't name a model the catalog knows.
+- AI SDK 4 and 5 keep some token counts in `providerMetadata`, and they are read from there: Anthropic cache reads and writes on 4, Anthropic cache writes and the 1h split on 5, OpenAI cached and reasoning tokens on 4. `estimateCost` does the same when you pass `providerMetadata`, which must come from the same step as `usage`. A result's `providerMetadata` is the last step's, so for a whole result use `estimateStepsCost`.
+- Totals are only set when every step was priced. Otherwise `unpriced` lists the steps that weren't, and each priced step still has its own cost. A step with no usage, or NaN counts (AI SDK 4 streams can report those), is unpriced rather than free.
+
+For a running total, pass a tracker to `onStepFinish` (or `onStepEnd` on AI SDK 7):
+
+```ts
+import { createStepCostTracker } from "token-tariff";
+
+const tracker = createStepCostTracker();
+await generateText({ model, tools, prompt, onStepFinish: tracker.onStepFinish });
+tracker.total().totalUSD;
+```
+
+Use one tracker per call, or `tracker.reset()` between calls. To get each step's cost back in your own callback, call `tracker.add(step)`.
 
 ### Model ids
 
@@ -107,7 +145,7 @@ remainingContext({ modelId: "openai:gpt-4o", usage, reserveOutput: 4096 });
 shouldCompact({ modelId: "openai:gpt-4o", usage, threshold: 0.8 });
 ```
 
-Also: `fitsContext`, `percentRemaining`, `tokensToCompact`, `contextHealth`, `getContextWindow`, `normalizeUsage`, `breakdownTokens`, `consumedTokens`, `listModels`, `reportedCost`, `lookupInProvider`.
+Also: `fitsContext`, `percentRemaining`, `tokensToCompact`, `contextHealth`, `getContextWindow`, `normalizeUsage`, `breakdownTokens`, `consumedTokens`, `listModels`, `reportedCost`, `lookupInProvider`, `usageWithMetadata`.
 
 ### Your own data
 
@@ -155,7 +193,7 @@ Differences:
 - Long-context price tiers (for example over 200K prompt tokens) are applied.
 - AI SDK and raw provider usage objects don't double count cached or reasoning tokens. Explicit `{ input, output, cacheReads, ... }` buckets behave like tokenlens.
 - `normalizeUsage().input` includes cached tokens, since they take up context. `breakdownTokens().input` is uncached input only.
-- AI SDK v5 usage has no cache breakdown, so cached input is taken out of `inputTokens` (OpenAI style). If the cache count is larger than `inputTokens` (Anthropic on v5), it is treated as separate. v6 and later report the split directly.
+- AI SDK v5 usage has no cache breakdown, so cached input is taken out of `inputTokens` (OpenAI style). With Anthropic `providerMetadata` passed in, or if the cache count is larger than `inputTokens`, it is treated as separate, as Anthropic reports it. v6 and later report the split directly.
 - `provider:model` lookups check the named provider first. tokenlens returned the first provider in the catalog that had a model with that id.
 
 ## What's covered

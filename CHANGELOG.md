@@ -2,6 +2,14 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.6.0
+
+- New `estimateStepsCost(result)` for multi-step AI SDK calls (tool loops, agents). It prices each step with that step's own model, usage and provider metadata, then adds them up, and returns per-step costs, `unpriced` step numbers and summed gateway `reported` figures. Totals are only set when every step was priced. Works on AI SDK 4 through 7: `usage` / `totalUsage` are never read when `steps` is there, since their meaning changed between versions (sum on 4 and 7, last step on 5 and 6).
+- New `createStepCostTracker()` with an `onStepFinish` you can pass straight to `generateText` / `streamText` (or `onStepEnd` on AI SDK 7), plus `add(step)` to get a step's cost back and `reset()`.
+- On AI SDK 6 and later a step is looked up in its own provider, also for ids with a slash (`openai/gpt-oss-120b` on Groq). On 4 and 5 the `modelId` option's provider is used for the step's `response.modelId`. A step with no usage or NaN counts is listed in `unpriced` rather than priced at zero.
+- AI SDK 4 and 5 counts kept in `providerMetadata` are now read when it is passed, including by `estimateCost`: Anthropic cache reads and writes (AI SDK 4, where they are not part of `promptTokens`), Anthropic cache writes and the 1h split (AI SDK 5), OpenAI `cachedPromptTokens` and `reasoningTokens` (AI SDK 4). Before, Anthropic cache traffic on those versions was left out of the cost, and AI SDK 5 Anthropic cache reads could be taken out of `inputTokens`. Not applied to AI SDK 5 usage that came through AI Gateway. Pass metadata from the same step as the usage; a result's `providerMetadata` is only the last step's. New `usageWithMetadata(usage, providerMetadata)` export.
+- README: the quick example now points multi-step calls at `estimateStepsCost`, since `result.usage` is only the last step on AI SDK 5 and 6.
+
 ## 0.5.0
 
 - OpenRouter and Vercel AI Gateway costs: pass `providerMetadata` to `estimateCost`, `getUsage` or `getTokenCosts` and the gateway's own figure comes back in `reported` (`totalUSD`, `marketUSD`, `upstreamUSD`, `byok`, serving provider, AI Gateway `generationId`). It is kept apart from `totalUSD`, which is still list prices. A raw usage object with `cost` (OpenRouter) is read the same way, also from AI SDK `usage.raw`. New `reportedCost(usage, providerMetadata)`.

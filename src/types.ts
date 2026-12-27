@@ -184,3 +184,61 @@ export interface UsageData {
   context: ContextData;
   costUSD: TokenCosts;
 }
+
+/**
+ * The parts of an AI SDK step result (`result.steps[i]`, or what `onStepFinish` gets) that
+ * pricing reads. Works with AI SDK 4 and later.
+ */
+export interface StepLike {
+  usage?: UsageInput;
+  providerMetadata?: unknown;
+  /** AI SDK 4's older name for `providerMetadata`. */
+  experimental_providerMetadata?: unknown;
+  /** `response.modelId` is the model the provider says answered. */
+  response?: { modelId?: string };
+  /** AI SDK 6 and later: the model the step asked for. */
+  model?: { provider?: string; modelId?: string };
+  /** AI SDK 6 and later. */
+  stepNumber?: number;
+  /** Never set on a step. Keeps a `streamText` result (whose `steps` is a promise) from type-checking as one. */
+  steps?: undefined;
+}
+
+/** A `generateText` result or `onFinish` event, `await result.steps` from `streamText`, a `steps` array, or one step. */
+export type StepsInput = { readonly steps: readonly StepLike[] } | readonly StepLike[] | StepLike;
+
+export interface StepsCostOptions extends CatalogOptions {
+  /** Model to price a step with when the step itself doesn't name one the catalog knows (AI SDK 4 and 5 streams). */
+  modelId?: string;
+}
+
+/** One step's cost. */
+export interface StepCost extends CostBreakdown {
+  /** `stepNumber` from the step, or its index. */
+  step: number;
+  /** Catalog id of the model the step was priced with. Unset when no model was found. */
+  model?: string;
+}
+
+/** Sums of the steps' reported gateway costs. A field is only set when every step reported it. */
+export interface ReportedTotals {
+  totalUSD?: number;
+  marketUSD?: number;
+  upstreamUSD?: number;
+}
+
+/** Cost of a multi-step call, priced step by step. */
+export interface StepsCost {
+  /** Sum of the steps' buckets (a bucket a step doesn't have counts as 0). Bucket and total fields are only set when every step was priced. */
+  inputUSD?: number;
+  outputUSD?: number;
+  reasoningUSD?: number;
+  cacheReadUSD?: number;
+  cacheWriteUSD?: number;
+  totalUSD?: number;
+  steps: StepCost[];
+  /** `step` numbers that couldn't be priced (unknown model or no prices). */
+  unpriced: number[];
+  /** Gateway figures summed over the steps, when they sent them. */
+  reported?: ReportedTotals;
+}

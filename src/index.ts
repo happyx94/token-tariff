@@ -23,6 +23,14 @@ export const listModels: Tariff["listModels"] = tariff.listModels;
  * `reported`, which is set whenever the usage or provider metadata carries a gateway's own cost.
  */
 export const estimateCost: Tariff["estimateCost"] = tariff.estimateCost;
+/**
+ * Cost of a multi-step AI SDK call, priced step by step with each step's own model, usage and
+ * provider metadata. Pass a `generateText` result, `await result.steps` from `streamText`, an `onFinish`
+ * event, a `steps` array or one step.
+ */
+export const estimateStepsCost: Tariff["estimateStepsCost"] = tariff.estimateStepsCost;
+/** Running cost for `onStepFinish`: `const t = createStepCostTracker(); generateText({ ..., onStepFinish: t.onStepFinish })`. */
+export const createStepCostTracker: Tariff["createStepCostTracker"] = tariff.createStepCostTracker;
 /** tokenlens-compatible: context limits for a model. */
 export const getContext: Tariff["getContext"] = tariff.getContext;
 /** tokenlens-compatible: `{ context, costUSD }` for a model and usage. */
