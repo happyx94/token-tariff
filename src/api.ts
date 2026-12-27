@@ -1,5 +1,6 @@
-import { lookupModel, listCatalogModels, toCatalog } from "./catalog.js";
+import { lookupInProvider, lookupModel, listCatalogModels, toCatalog } from "./catalog.js";
 import { costFor, promptTokens, toBuckets } from "./cost.js";
+import { gatewayRoute, reportedCost } from "./reported.js";
 import type {
   Catalog,
   CatalogLike,
@@ -37,7 +38,14 @@ export interface TokenBreakdown {
 }
 
 type ModelArgs = { modelId: string } & CatalogOptions;
-type UsageArgs = ModelArgs & { usage: UsageInput };
+type UsageArgs = ModelArgs & {
+  usage: UsageInput;
+  /**
+   * AI SDK `providerMetadata` from the same call or step. AI Gateway and OpenRouter cost
+   * figures from it go in `reported`, and AI Gateway routing picks the served provider's price.
+   */
+  providerMetadata?: unknown;
+};
 type ContextArgs = UsageArgs & { reserveOutput?: number };
 
 export interface Tariff {
@@ -45,7 +53,10 @@ export interface Tariff {
   getModel(modelId: string, opts?: CatalogOptions): ModelInfo | undefined;
   /** List models, optionally for one provider. */
   listModels(filter?: { provider?: string } & CatalogOptions): ModelInfo[];
-  /** Cost in USD for a usage object. `{}` when the model or its pricing is unknown. */
+  /**
+   * Cost in USD for a usage object. `{}` when the model or its pricing is unknown, apart from
+   * `reported`, which is set whenever the usage or provider metadata carries a gateway's own cost.
+   */
   estimateCost(args: UsageArgs): CostBreakdown;
   estimateCost(modelId: string, usage: UsageInput, catalog?: CatalogLike): CostBreakdown;
   /** tokenlens-compatible: context limits for a model. */
@@ -136,9 +147,27 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     return c ? listCatalogModels(c, filter) : [];
   };
 
+  /** Model to price: the one AI Gateway says served the call, when the catalog has it with prices. */
+  const served = (modelId: string, c: Catalog | undefined, providerMetadata: unknown) => {
+    const m = find(modelId, c);
+    const route = providerMetadata && c ? gatewayRoute(providerMetadata) : {};
+    if (!c || !route.provider || !route.model) return { m };
+    const s = lookupInProvider(c, route.provider, route.model);
+    return s?.pricing && s.provider !== m?.provider ? { m: s, pricedAs: s.id } : { m };
+  };
+
+  const priced = (modelId: string, usage: UsageInput, c: Catalog | undefined, providerMetadata?: unknown) => {
+    const { m, pricedAs } = served(modelId, c, providerMetadata);
+    const res = costFor(m, usage);
+    if (pricedAs && res.totalUSD !== undefined) res.pricedAs = pricedAs;
+    const reported = reportedCost(usage, providerMetadata);
+    if (reported) res.reported = reported;
+    return { m, res };
+  };
+
   const estimateCost = ((a: UsageArgs | string, usage?: UsageInput, catalog?: CatalogLike) => {
-    if (typeof a === "string") return costFor(find(a, pick(catalog)), usage);
-    return costFor(find(a.modelId, pick(undefined, a)), a.usage);
+    if (typeof a === "string") return priced(a, usage, pick(catalog)).res;
+    return priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata).res;
   }) as Tariff["estimateCost"];
 
   const contextOf = (m: ModelInfo | undefined): ContextData => {
@@ -179,9 +208,11 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     )) as Tariff["getTokenCosts"];
 
   const getUsage = ((a: UsageArgs | string, usage?: UsageInput, catalog?: CatalogLike) => {
-    const m = typeof a === "string" ? find(a, pick(catalog)) : find(a.modelId, pick(undefined, a));
-    const u = typeof a === "string" ? usage : a.usage;
-    return { context: contextOf(m), costUSD: withAliases(costFor(m, u)) };
+    const r =
+      typeof a === "string"
+        ? priced(a, usage, pick(catalog))
+        : priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata);
+    return { context: contextOf(r.m), costUSD: withAliases(r.res) };
   }) as Tariff["getUsage"];
 
   const getContextWindow: Tariff["getContextWindow"] = (modelId, opts) => {

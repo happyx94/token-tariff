@@ -122,9 +122,30 @@ export interface TokenBuckets {
  * Usage accepted by the cost and context helpers. Supported shapes:
  * - explicit buckets: `{ input, output, cacheReads, cacheWrites, reasoningTokens }` (tokenlens style, additive)
  * - AI SDK `LanguageModelUsage` (v5 and later)
- * - raw OpenAI (chat and responses), Anthropic and Gemini usage objects
+ * - raw OpenAI (chat and responses), OpenRouter, Anthropic, Bedrock and Gemini usage objects
+ * - AI SDK 4 `{ promptTokens, completionTokens }` and OpenRouter's `providerMetadata.openrouter.usage`
  */
 export type UsageInput = object | null | undefined;
+
+/** A cost the gateway itself reported for a request. Only fields it sent are set. */
+export interface ReportedCost {
+  /** Where it came from: AI Gateway or OpenRouter provider metadata, or a raw usage object. */
+  source: "gateway" | "openrouter" | "usage";
+  /** What the gateway charged (AI Gateway `cost`, OpenRouter `cost`). */
+  totalUSD?: number;
+  /** AI Gateway `marketCost`, or `market_cost` in usage: the list price cost. */
+  marketUSD?: number;
+  /** OpenRouter `upstream_inference_cost`: what the provider charged on your own key. */
+  upstreamUSD?: number;
+  /** True when the request ran on your own provider key. */
+  byok?: boolean;
+  /** Provider that served the request, as the gateway names it (e.g. "bedrock", "Anthropic"). */
+  provider?: string;
+  /** The provider's own model id (AI Gateway `resolvedProviderApiModelId`). */
+  providerModelId?: string;
+  /** AI Gateway generation id, for `getGenerationInfo()`. */
+  generationId?: string;
+}
 
 export interface CostBreakdown {
   inputUSD?: number;
@@ -132,7 +153,12 @@ export interface CostBreakdown {
   reasoningUSD?: number;
   cacheReadUSD?: number;
   cacheWriteUSD?: number;
+  /** token-tariff's own total from list prices. */
   totalUSD?: number;
+  /** The gateway's own figure, when the usage or provider metadata carries one. Never mixed into `totalUSD`. */
+  reported?: ReportedCost;
+  /** Model the computed cost used, when AI Gateway routing metadata pointed to a different provider than the model id. */
+  pricedAs?: string;
 }
 
 /** CostBreakdown plus the extra field names tokenlens' getTokenCosts returned. */

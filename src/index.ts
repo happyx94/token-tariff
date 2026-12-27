@@ -18,7 +18,10 @@ const tariff = /* @__PURE__ */ createTariff(getDefaultCatalog);
 export const getModel: Tariff["getModel"] = tariff.getModel;
 /** List bundled models, optionally for one provider. */
 export const listModels: Tariff["listModels"] = tariff.listModels;
-/** Cost in USD for a usage object. `{}` when the model or its pricing is unknown. */
+/**
+ * Cost in USD for a usage object. `{}` when the model or its pricing is unknown, apart from
+ * `reported`, which is set whenever the usage or provider metadata carries a gateway's own cost.
+ */
 export const estimateCost: Tariff["estimateCost"] = tariff.estimateCost;
 /** tokenlens-compatible: context limits for a model. */
 export const getContext: Tariff["getContext"] = tariff.getContext;

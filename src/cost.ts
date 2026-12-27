@@ -50,7 +50,10 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
     b.cacheRead = num(inD.cacheReadTokens) ?? num(u.cachedInputTokens) ?? 0;
     b.cacheWrite = num(inD.cacheWriteTokens) ?? 0;
     const noCache = num(inD.noCacheTokens);
-    if (noCache !== undefined) b.input = noCache;
+    // OpenRouter's AI SDK provider sets noCache to total minus cache reads, so it still holds the writes.
+    if (noCache !== undefined && b.cacheWrite > 0 && noCache + b.cacheRead === totalIn)
+      b.input = Math.max(0, noCache - b.cacheWrite);
+    else if (noCache !== undefined) b.input = noCache;
     // AI SDK v5 reported Anthropic's input_tokens as-is (cache excluded). A cache
     // count larger than the input total can only mean that, so treat it as additive.
     else if (u.inputTokenDetails === undefined && b.cacheRead > totalIn) b.input = totalIn;
@@ -75,11 +78,28 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
     const prompt = num(u.prompt_tokens) ?? 0;
     b.cacheRead = num(pd.cached_tokens) ?? num(u.prompt_cache_hit_tokens) ?? 0;
     // GPT-5.6 and later bill cache writes; they are part of prompt_tokens, apart from cached_tokens.
-    // OpenAI documents the 12h lifetime for the responses API only, so there is no TTL split here.
-    b.cacheWrite = num(pd.cache_write_tokens) ?? 0;
+    // OpenRouter reports the same fields, plus a TTL split for providers that bill writes by lifetime.
+    const wD = obj(pd.cache_write_tokens_details);
+    const w30m = num(wD.ttl_30m_tokens) ?? 0;
+    const w12h = num(wD.ttl_12h_tokens) ?? 0;
+    b.cacheWrite = Math.max(num(pd.cache_write_tokens) ?? 0, w30m + w12h);
+    setLong(b, "cacheWrite12h", w12h);
     b.input = Math.max(0, prompt - b.cacheRead - b.cacheWrite);
     b.reasoning = num(cd.reasoning_tokens) ?? 0;
     b.output = Math.max(0, (num(u.completion_tokens) ?? 0) - b.reasoning);
+    return b;
+  }
+
+  // camelCase chat usage: AI SDK 4 (promptTokens, completionTokens) and OpenRouter's
+  // providerMetadata.openrouter.usage, which adds prompt and completion details.
+  if (has(u, "promptTokens", "completionTokens")) {
+    const pd = obj(u.promptTokensDetails);
+    const cd = obj(u.completionTokensDetails);
+    b.cacheRead = num(pd.cachedTokens) ?? 0;
+    b.cacheWrite = num(pd.cacheWriteTokens) ?? 0;
+    b.input = Math.max(0, (num(u.promptTokens) ?? 0) - b.cacheRead - b.cacheWrite);
+    b.reasoning = num(cd.reasoningTokens) ?? 0;
+    b.output = Math.max(0, (num(u.completionTokens) ?? 0) - b.reasoning);
     return b;
   }
 

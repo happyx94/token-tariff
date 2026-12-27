@@ -64,7 +64,13 @@ const PROVIDER_ALIASES: Record<string, string> = {
   "ai-gateway": "vercel",
   "vercel-ai-gateway": "vercel",
   hf: "huggingface",
+  // AI Gateway routing names.
+  vertexanthropic: "google-vertex-anthropic",
+  "vertex-anthropic": "google-vertex-anthropic",
 };
+
+/** OpenRouter suffixes that don't change the token price. */
+const ROUTING_SUFFIX = /:(nitro|floor|exacto|online)$/;
 
 interface CatalogIndex {
   byProvider: Map<string, Map<string, ModelInfo>>;
@@ -255,6 +261,37 @@ export function lookupModel(catalog: Catalog, modelId: string): ModelInfo | unde
   if (typeof modelId !== "string") return undefined;
   const id = modelId.trim().toLowerCase();
   if (!id) return undefined;
+  const hit = lookupId(catalog, id);
+  if (hit || !ROUTING_SUFFIX.test(id)) return hit;
+  // ":free" and ":batch" are separate catalog entries with their own prices, so they are never stripped.
+  return lookupId(catalog, id.replace(ROUTING_SUFFIX, ""));
+}
+
+/**
+ * Find a model in one provider only, with no fallback to other providers.
+ * `provider` can be an alias or an AI Gateway routing name ("bedrock", "vertex", "vertexAnthropic").
+ */
+export function lookupInProvider(catalog: Catalog, provider: string, model: string): ModelInfo | undefined {
+  if (typeof provider !== "string" || typeof model !== "string") return undefined;
+  const idx = getIndex(catalog);
+  const raw = provider.trim().toLowerCase();
+  const p = resolveProvider(raw, idx);
+  // Claude on Vertex is its own models.dev provider, but routing just says "vertex".
+  const vertex = p === "google-vertex" || PROVIDER_ALIASES[raw] === "google-vertex";
+  const providers = [p, vertex ? "google-vertex-anthropic" : undefined];
+  for (const name of providers) {
+    if (!name) continue;
+    const models = idx.byProvider.get(name);
+    if (!models) continue;
+    for (const v of modelVariants(model.trim().toLowerCase())) {
+      const hit = models.get(v);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+function lookupId(catalog: Catalog, id: string): ModelInfo | undefined {
   const idx = getIndex(catalog);
 
   const sep = id.search(/[:/]/);

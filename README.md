@@ -24,7 +24,7 @@ estimateCost({ modelId: "openai:gpt-4o", usage: result.usage });
 // { inputUSD, outputUSD, reasoningUSD, cacheReadUSD, cacheWriteUSD, totalUSD }
 ```
 
-`usage` can be an AI SDK `LanguageModelUsage` object, a raw OpenAI (chat or responses), Anthropic or Gemini usage object, or explicit buckets:
+`usage` can be an AI SDK `LanguageModelUsage` object, a raw OpenAI (chat or responses), OpenRouter, Anthropic or Gemini usage object, or explicit buckets:
 
 ```ts
 estimateCost({
@@ -49,7 +49,36 @@ AI SDK usage only gives a total for cache writes. On AI SDK 6 and later, `result
 
 `breakdownTokens()` returns `cacheWrites1h` / `cacheWrites12h` when there are any, and its output can be passed back in as explicit buckets.
 
-Prices are USD per 1M tokens. Unknown models, or models without prices, return `{}` (so `totalUSD` is `undefined`).
+Prices are USD per 1M tokens. Unknown models, or models without prices, return `{}` (so `totalUSD` is `undefined`), plus `reported` if the gateway sent a cost.
+
+### Gateway costs (OpenRouter, AI Gateway)
+
+OpenRouter and Vercel AI Gateway send back what they charged. Pass the call's `providerMetadata` and that figure comes back in `reported`, next to token-tariff's own numbers. It is never mixed into `totalUSD`:
+
+```ts
+const result = await generateText({ model: "anthropic/claude-haiku-4.5", prompt });
+
+estimateCost({
+  modelId: "anthropic/claude-haiku-4.5",
+  usage: result.usage,
+  providerMetadata: result.providerMetadata,
+});
+// {
+//   inputUSD, outputUSD, ..., totalUSD,               list prices
+//   reported: { source: "gateway", totalUSD: 0.000087, marketUSD: 0.000087,
+//               provider: "anthropic", providerModelId: "claude-haiku-4-5-20251001", generationId: "gen_..." },
+// }
+```
+
+| Source | `reported` fields |
+| --- | --- |
+| AI Gateway `providerMetadata.gateway` | `totalUSD` (`cost`), `marketUSD` (`marketCost`), `provider`, `providerModelId`, `byok`, `generationId` |
+| OpenRouter `providerMetadata.openrouter` (`@openrouter/ai-sdk-provider`) | `totalUSD` (`usage.cost`), `upstreamUSD` (BYOK provider cost), `byok`, `provider` |
+| raw usage with `cost` (OpenRouter chat or responses, also inside AI SDK `usage.raw`), or `market_cost` (AI Gateway's OpenAI-compatible API) | `totalUSD`, `upstreamUSD`, `marketUSD`, `byok` |
+
+When AI Gateway routing says another provider served the call (say `bedrock` for an Anthropic model), the computed cost uses that provider's price if the catalog has the exact model, and `pricedAs` names it. Otherwise the model id is priced as given. `reportedCost(usage, providerMetadata)` returns just the reported part.
+
+OpenRouter chat usage is read as OpenAI-style usage: `cached_tokens` and `cache_write_tokens` are taken out of `prompt_tokens`, and `cache_write_tokens_details.ttl_12h_tokens` is priced as a 12h write. `providerMetadata.openrouter.usage` works as `usage` too. As with the cache split, `providerMetadata` belongs to one step, so price `result.steps` one by one for multi-step calls.
 
 ### Model ids
 
@@ -64,6 +93,8 @@ claude-haiku-4-5-20251001            dated snapshot
 
 Also handled: provider aliases (`gemini`, `vertex`, `bedrock`, `x-ai`, `mistralai`, ...), AI SDK provider strings (`openai.responses:gpt-4o`, `google.vertex.chat:gemini-2.5-flash`), `models/` prefixes, `-latest` suffixes, and OpenRouter / AI Gateway ids like `meta-llama/llama-3.3-70b-instruct`.
 
+OpenRouter routing suffixes (`:nitro`, `:floor`, `:exacto`, `:online`) are dropped when the full id isn't listed. `:nitro`, `:floor` and `:exacto` only change which provider serves the model, and `:online` adds web search, billed on top. Tokens are priced at the plain model's rate (`:nitro` and `:floor` can also land on priority or flex endpoints), and `reported` shows the full charge. `:free` and `:batch` are separate entries with their own prices and are never dropped.
+
 If the named provider doesn't list the model, lookup falls back to any provider that does. Check `model.provider` if that matters to you.
 
 ### Context helpers
@@ -76,7 +107,7 @@ remainingContext({ modelId: "openai:gpt-4o", usage, reserveOutput: 4096 });
 shouldCompact({ modelId: "openai:gpt-4o", usage, threshold: 0.8 });
 ```
 
-Also: `fitsContext`, `percentRemaining`, `tokensToCompact`, `contextHealth`, `getContextWindow`, `normalizeUsage`, `breakdownTokens`, `consumedTokens`, `listModels`.
+Also: `fitsContext`, `percentRemaining`, `tokensToCompact`, `contextHealth`, `getContextWindow`, `normalizeUsage`, `breakdownTokens`, `consumedTokens`, `listModels`, `reportedCost`, `lookupInProvider`.
 
 ### Your own data
 

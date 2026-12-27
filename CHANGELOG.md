@@ -2,6 +2,15 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.5.0
+
+- OpenRouter and Vercel AI Gateway costs: pass `providerMetadata` to `estimateCost`, `getUsage` or `getTokenCosts` and the gateway's own figure comes back in `reported` (`totalUSD`, `marketUSD`, `upstreamUSD`, `byok`, serving provider, AI Gateway `generationId`). It is kept apart from `totalUSD`, which is still list prices. A raw usage object with `cost` (OpenRouter) is read the same way, also from AI SDK `usage.raw`. New `reportedCost(usage, providerMetadata)`.
+- AI Gateway routing: when the metadata says another provider served the call and the catalog has that exact model, it is priced at that provider's rate and `pricedAs` names the model used. New `lookupInProvider(catalog, provider, model)`, with no cross-provider fallback. `vertexAnthropic` is a provider alias.
+- OpenRouter chat usage: `cache_write_tokens_details.ttl_12h_tokens` is priced as 12h writes. `providerMetadata.openrouter.usage` and AI SDK 4 `{ promptTokens, completionTokens }` usage are read too.
+- Fix: AI SDK usage from `@openrouter/ai-sdk-provider` billed cache writes twice. Its `noCacheTokens` is `inputTokens` minus cache reads, so it still holds the writes; those are now taken out.
+- Model ids with OpenRouter suffixes that don't change the token price (`:nitro`, `:floor`, `:exacto`, `:online`) resolve to the plain model. `:free` and `:batch` are not stripped.
+- `estimateCost` on an unknown model returns `{ reported }` instead of `{}` when a gateway cost is there. `CostBreakdown` gets optional `reported` and `pricedAs`.
+
 ## 0.4.0
 
 - AI SDK usage: 1h (Anthropic, Bedrock) and 12h (OpenAI) cache writes are priced at their own rate, read from `usage.raw` (AI SDK 6 and later). Before, every AI SDK cache write used the short-lived price, so 1h writes on Claude came out at 1.25x input instead of 2x.

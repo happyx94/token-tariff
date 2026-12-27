@@ -61,3 +61,16 @@ const tb1h: number | undefined = tb.cacheWrites1h;
 const tb12h: number | undefined = tb.cacheWrites12h;
 void tb1h;
 void tb12h;
+// Gateway cost reports and AI SDK providerMetadata (typed loosely, like the AI SDK's own).
+import { reportedCost, lookupInProvider, type ReportedCost } from "token-tariff/core";
+const providerMetadata: Record<string, Record<string, unknown>> | undefined = { gateway: { cost: "0.1" } };
+const gc: CostBreakdown = estimateCost({ modelId, usage: sdkUsage, providerMetadata });
+const rep: ReportedCost | undefined = gc.reported;
+const src: "gateway" | "openrouter" | "usage" | undefined = rep?.source;
+const pricedAs: string | undefined = getUsage({ modelId, usage: sdkUsage, providerMetadata }).costUSD.pricedAs;
+const r2: ReportedCost | undefined = reportedCost(chatUsage, providerMetadata);
+const lp: ModelInfo | undefined = lookupInProvider(cat, "bedrock", "x");
+void src;
+void pricedAs;
+void r2;
+void lp;
