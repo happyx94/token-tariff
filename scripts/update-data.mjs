@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 // Refresh data/catalog.json from models.dev.
 //
-//   node scripts/update-data.mjs                 fetch, validate, write
-//   node scripts/update-data.mjs --input f.json  use a local copy of api.json
-//   node scripts/update-data.mjs --force         skip the change-size checks
+//   node scripts/update-data.mjs                    fetch, validate, write
+//   node scripts/update-data.mjs --input f.json     use a local copy of api.json
+//   node scripts/update-data.mjs --input-v2 f.json  use a local copy of the v2 api.json
+//   node scripts/update-data.mjs --no-v2            v1 only (keeps the last v2 extras)
+//   node scripts/update-data.mjs --force            skip the change-size checks
+//
+// The v1 api.json is the main source. Text models that models.dev only lists in
+// its experimental v2 API (for example openai:chat-latest) are added from v2 when
+// v1 has no entry with that id. v2 is best effort: if it can't be fetched or looks
+// wrong, the extras from the last catalog are kept and the run carries on.
 //
 // Exits non-zero (and writes nothing) when upstream data looks malformed or the
 // change is too large to ship without a human look.
@@ -14,6 +21,7 @@ import { dirname, join } from "node:path";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(ROOT, "data", "catalog.json");
 const SOURCE = "https://models.dev/api.json";
+const SOURCE_V2 = "https://models.dev/experimental/v2.0/api.json";
 
 export const PROVIDERS = [
   "openai", "anthropic", "google", "google-vertex", "google-vertex-anthropic",
@@ -36,7 +44,20 @@ const MAX_BIG_PRICE_CHANGE_RATIO = 0.05;
 const PRICE_KEYS = ["input", "output", "cache_read", "cache_write", "reasoning"];
 const LIMIT_KEYS = ["context", "input", "output"];
 
-class DataError extends Error {}
+// More v2-only additions than this means v2 changed shape or we read it wrong.
+const MAX_V2_EXTRAS = 150;
+// Share of models in both v1 and v2 whose translated v2 input/output prices must
+// match v1 before we trust v2 at all.
+const MIN_V2_AGREEMENT = 0.95;
+
+// models.dev leaves allowlist-only models out of its catalog ("Restricted models"
+// in its AGENTS.md), but OpenAI's cyber models are still listed as v2-only entries.
+// models.dev's own gpt-6-cyber file notes access needs OpenAI's Daybreak Red program
+// plus approval (https://openai.com/daybreak/).
+export const RESTRICTED = [/(?:^|[/.])gpt-[\d.]+-(?:cyber|rosalind|astra-law)(?:$|[-:@])/];
+export const isRestricted = (id) => RESTRICTED.some((re) => re.test(id));
+
+export class DataError extends Error {}
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 
@@ -150,6 +171,184 @@ export function buildCatalog(upstream) {
   return { source: SOURCE, license: "MIT, Copyright (c) 2025 models.dev", providers };
 }
 
+
+// --- models.dev v2 -----------------------------------------------------------
+// Mirrors models.dev's own v2 to v1 cost translation (packages/core/src/translate.ts):
+// per-token text prices only, context overrides become tiers, the first cache
+// write lifetime listed is the v1 cache_write price.
+
+const perToken = (unit) => unit === undefined || unit === "token";
+const firstPrice = (w) => (w && typeof w === "object" ? Object.values(w)[0] : w);
+const cacheWrite = (c) =>
+  c && typeof c === "object" ? firstPrice(c.write) ?? firstPrice(c.explicit?.write) : undefined;
+const defined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+const isContextOnly = (when) =>
+  !!when && typeof when === "object" && Object.keys(when).length > 0 && Object.keys(when).every((k) => k === "context");
+
+/**
+ * v2 `cost` to the v1 shape, or undefined when it has no per-token text price pair.
+ * `reasons` is the model's reasoning support. Upstream uses the resolved value
+ * (inherited from base_model); v2 publishes it resolved on the model.
+ */
+export function v2CostToV1(cost, reasons = true) {
+  const input = cost?.text?.input;
+  const output = cost?.text?.output;
+  if (!input || !output || typeof input !== "object" || typeof output !== "object") return undefined;
+  if (!perToken(input.unit) || !perToken(output.unit)) return undefined;
+  const tiers = new Map();
+  const tierFor = (when) => {
+    const size = when.context?.gt ?? when.context?.gte;
+    if (typeof size !== "number") return null;
+    let t = tiers.get(size);
+    if (!t) tiers.set(size, (t = { tier: { type: "context", size }, input: input.price, output: output.price }));
+    return t;
+  };
+  for (const o of Array.isArray(input.overrides) ? input.overrides : []) {
+    if (!isContextOnly(o?.when)) continue;
+    const t = tierFor(o.when);
+    if (!t) return undefined;
+    Object.assign(t, defined({ input: o.price, cache_read: o.cache?.read, cache_write: cacheWrite(o.cache) }));
+  }
+  for (const o of Array.isArray(output.overrides) ? output.overrides : []) {
+    if (!isContextOnly(o?.when)) continue;
+    const t = tierFor(o.when);
+    if (!t) return undefined;
+    Object.assign(t, defined({ output: o.price, reasoning: reasons ? o.reasoning : undefined }));
+  }
+  return defined({
+    input: input.price,
+    output: output.price,
+    reasoning: reasons ? output.reasoning : undefined,
+    cache_read: input.cache?.read,
+    cache_write: cacheWrite(input.cache),
+    tiers: tiers.size ? [...tiers.values()] : undefined,
+  });
+}
+
+/**
+ * Text models in the v2 catalog that v1 doesn't list for the same provider.
+ * Returns { "<provider>:<id>": model } in our catalog shape. Never throws on
+ * odd entries; they are skipped and reported in `problems`.
+ */
+export function v2Extras(upstreamV2, upstream, providers, problems = []) {
+  if (!upstreamV2 || typeof upstreamV2 !== "object" || Array.isArray(upstreamV2))
+    throw new DataError("v2 upstream is not a JSON object");
+  for (const p of REQUIRED) {
+    const models = upstreamV2[p]?.models;
+    if (!models || typeof models !== "object" || Object.keys(models).length === 0)
+      throw new DataError(`v2 upstream has no models for required provider: ${p}`);
+  }
+  const out = {};
+  for (const p of Object.keys(providers)) {
+    const prov = upstreamV2[p];
+    if (!prov || typeof prov !== "object" || !prov.models || typeof prov.models !== "object") continue;
+    const v1Ids = new Set(Object.keys(upstream?.[p]?.models ?? {}).map((k) => k.toLowerCase()));
+    for (const [rawId, m] of Object.entries(prov.models)) {
+      const id = rawId.toLowerCase();
+      if (v1Ids.has(id) || providers[p][id]) continue;
+      if (!m || typeof m !== "object" || m.type !== "chat" || isRestricted(id) || /moderation/.test(id)) continue;
+      // Text prices only: models that also output or bill audio, video or images
+      // would come out far too cheap.
+      const outMods = m.modalities?.output;
+      if (!Array.isArray(outMods) || outMods.some((x) => x !== "text")) continue;
+      if (m.cost && ["audio", "video", "image"].some((k) => m.cost[k] !== undefined)) continue;
+      if (out[`${p}:${id}`]) {
+        problems.push(`v2 ${p}:${id}: duplicate id (case)`);
+        continue;
+      }
+      const cost = v2CostToV1(m.cost, m.capabilities?.reasoning?.supported !== false);
+      if (!cost) continue;
+      const clean = cleanModel(
+        id,
+        { name: m.name, limit: m.limit, status: m.status, modalities: m.modalities, cost },
+        `v2 ${p}:${id}`,
+        problems,
+      );
+      if (clean?.cost) out[`${p}:${id}`] = clean;
+    }
+  }
+  return out;
+}
+
+/**
+ * Throws unless v2 looks like the catalog we know: the sentinel models translate
+ * and most models listed in both v1 and v2 get the same input/output prices.
+ */
+export function checkV2(upstreamV2, upstream) {
+  for (const s of SENTINELS) {
+    const [p, id] = s.split(":");
+    const m = upstreamV2?.[p]?.models?.[id];
+    if (!v2CostToV1(m?.cost)) throw new DataError(`v2 sentinel model missing or unpriced: ${s}`);
+  }
+  let both = 0;
+  let same = 0;
+  for (const p of PROVIDERS) {
+    const a = upstream?.[p]?.models;
+    const b = upstreamV2?.[p]?.models;
+    if (!a || !b || typeof b !== "object") continue;
+    for (const [id, m1] of Object.entries(a)) {
+      if (!isNum(m1?.cost?.input) || !isNum(m1?.cost?.output) || !b[id]) continue;
+      both++;
+      const c = v2CostToV1(b[id].cost);
+      if (c && c.input === m1.cost.input && c.output === m1.cost.output) same++;
+    }
+  }
+  if (!both || same / both < MIN_V2_AGREEMENT)
+    throw new DataError(`v2 prices match v1 for only ${same} of ${both} shared models`);
+  return { both, same };
+}
+
+/**
+ * Picks the v2 extras for this run. `loadV2` returns the v2 catalog (or throws).
+ * Any problem with v2 keeps the extras from `prev` and returns a warning instead
+ * of failing the run.
+ */
+export async function resolveExtras(loadV2, upstream, next, prev) {
+  const kept = previousExtras(prev);
+  try {
+    const upstreamV2 = await loadV2();
+    const problems = [];
+    const extras = v2Extras(upstreamV2, upstream, next.providers, problems);
+    checkV2(upstreamV2, upstream);
+    const n = Object.keys(extras).length;
+    if (n > MAX_V2_EXTRAS) throw new DataError(`${n} v2-only models, more than ${MAX_V2_EXTRAS}`);
+    if (n === 0 && Object.keys(kept).length) throw new DataError("v2 gave no extras, the last catalog had some");
+    return { extras, problems };
+  } catch (err) {
+    // v2 is a bonus, so even an unexpected error (an odd shape we didn't guard)
+    // only costs the fresh extras, not the v1 refresh.
+    const why = err instanceof DataError ? err.message : `unexpected error: ${err instanceof Error ? err.message : err}`;
+    return { extras: kept, problems: [], warning: `v2 skipped, keeping the last v2 extras: ${why}` };
+  }
+}
+
+/** Adds extras to `catalog` (in place) and records their keys in `catalog.v2_only`. */
+export function addExtras(catalog, extras) {
+  const keys = [];
+  for (const [key, m] of Object.entries(extras)) {
+    const i = key.indexOf(":");
+    const p = key.slice(0, i);
+    const id = key.slice(i + 1);
+    if (!catalog.providers[p] || catalog.providers[p][id]) continue;
+    catalog.providers[p][id] = m;
+    keys.push(key);
+  }
+  if (keys.length) catalog.v2_only = keys.sort();
+  else delete catalog.v2_only;
+  return catalog;
+}
+
+/** The v2 extras recorded in a previous catalog, to keep when v2 is unavailable. */
+export function previousExtras(prev) {
+  const out = {};
+  for (const key of Array.isArray(prev?.v2_only) ? prev.v2_only : []) {
+    const i = key.indexOf(":");
+    const m = prev.providers?.[key.slice(0, i)]?.[key.slice(i + 1)];
+    if (m && !isRestricted(key.slice(i + 1))) out[key] = m;
+  }
+  return out;
+}
+
 function flatten(catalog) {
   const out = new Map();
   for (const [p, models] of Object.entries(catalog.providers ?? {}))
@@ -195,6 +394,7 @@ export function serialize(catalog) {
   const lines = ["{"];
   lines.push(`  "source": ${JSON.stringify(catalog.source)},`);
   lines.push(`  "license": ${JSON.stringify(catalog.license)},`);
+  if (catalog.v2_only?.length) lines.push(`  "v2_only": ${JSON.stringify(catalog.v2_only)},`);
   lines.push(`  "providers": {`);
   const provs = Object.keys(catalog.providers).sort();
   provs.forEach((p, i) => {
@@ -210,29 +410,61 @@ export function serialize(catalog) {
   return lines.join("\n");
 }
 
+async function fetchJson(url) {
+  let res;
+  try {
+    res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+  } catch (err) {
+    throw new DataError(`fetch ${url}: ${err instanceof Error ? err.message : err}`);
+  }
+  if (!res.ok) throw new DataError(`fetch ${url}: HTTP ${res.status}`);
+  let text;
+  try {
+    text = await res.text();
+  } catch (err) {
+    throw new DataError(`read ${url}: ${err instanceof Error ? err.message : err}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new DataError(`${url} is not valid JSON`);
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const force = args.includes("--force");
-  const inputIdx = args.indexOf("--input");
-  let upstream;
-  if (inputIdx >= 0) {
-    upstream = JSON.parse(readFileSync(args[inputIdx + 1], "utf8"));
-  } else {
-    const res = await fetch(SOURCE, { signal: AbortSignal.timeout(60_000) });
-    if (!res.ok) throw new DataError(`fetch ${SOURCE}: HTTP ${res.status}`);
-    const text = await res.text();
-    try {
-      upstream = JSON.parse(text);
-    } catch {
-      throw new DataError("upstream is not valid JSON");
-    }
-  }
+  const arg = (name) => {
+    const i = args.indexOf(name);
+    return i >= 0 ? args[i + 1] : undefined;
+  };
+  const input = arg("--input");
+  const upstream = input ? JSON.parse(readFileSync(input, "utf8")) : await fetchJson(SOURCE);
   const next = buildCatalog(upstream);
   const prevText = existsSync(OUT) ? readFileSync(OUT, "utf8") : "";
+  const prev = prevText ? JSON.parse(prevText) : null;
+
+  let extras = previousExtras(prev);
+  if (!args.includes("--no-v2")) {
+    const inputV2 = arg("--input-v2");
+    // A local file is read up front, so a bad path or bad JSON fails the run.
+    const localV2 = inputV2 ? JSON.parse(readFileSync(inputV2, "utf8")) : undefined;
+    const res = await resolveExtras(() => (inputV2 ? localV2 : fetchJson(SOURCE_V2)), upstream, next, prev);
+    if (res.problems.length)
+      console.warn(`warn: ${res.problems.length} invalid v2 entries skipped:\n  ${res.problems.slice(0, 10).join("\n  ")}`);
+    if (res.warning) {
+      console.warn(`warn: ${res.warning}`);
+      if (process.env.GITHUB_ACTIONS) console.log(`::warning title=v2 skipped::${res.warning.replace(/\r?\n/g, " ")}`);
+    }
+    extras = res.extras;
+  }
+  addExtras(next, extras);
+  console.log(`v2-only models added: ${next.v2_only?.length ?? 0}`);
+
   const nextText = serialize(next);
   const changed = prevText !== nextText;
-  if (changed && prevText && !force) {
-    const stats = checkChange(JSON.parse(prevText), next);
+  if (changed && prev && !force) {
+    const stats = checkChange(prev, next);
     console.log(`models: ${stats.before} -> ${stats.after}, large price changes: ${stats.bigPriceChanges.length}`);
   }
   if (changed) writeFileSync(OUT, nextText);

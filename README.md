@@ -127,6 +127,8 @@ Differences:
 
 Bundled providers: OpenAI, Anthropic, Google (AI Studio and Vertex, incl. Claude on Vertex), Amazon Bedrock, Azure, xAI, Mistral, DeepSeek, Groq, Cerebras, Together AI, Fireworks, DeepInfra, Perplexity, Cohere, Moonshot, Alibaba, Z.ai, MiniMax, Meta, Inception, NVIDIA, Hugging Face, Baseten, Vercel AI Gateway and OpenRouter. Text and embedding models only.
 
+Most data comes from the models.dev v1 API (`api.json`). Text models that models.dev only publishes in its experimental v2 API, such as `openai:chat-latest`, `openai:gpt-5-search-api` and some Alibaba and Z.ai models, are added from v2 with their text token prices. Models that also bill audio, video or images are skipped, and so are allowlist-only models (OpenAI's cyber models), as models.dev's own rules ask. `fetchModels()` returns the v1 catalog, so it doesn't have these.
+
 About 31 KB gzipped for the main entry, most of it data. `token-tariff/core` is about 5 KB.
 
 Not covered:
@@ -137,7 +139,7 @@ Not covered:
 
 ## Data updates
 
-A scheduled workflow pulls models.dev daily, validates it (types, ranges, required providers and models, limits on how much can change at once), runs the tests, and when the data changed, publishes a patch release. Large or odd changes stop the run for a manual look.
+A scheduled workflow pulls models.dev daily, validates it (types, ranges, required providers and models, limits on how much can change at once), runs the tests, and when the data changed, publishes a patch release. Large or odd changes stop the run for a manual look. If the v2 API can't be read, or its prices stop matching v1 for models both list, the run keeps the v2 models from the last release and carries on.
 
 ## License
 
