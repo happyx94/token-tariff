@@ -6,6 +6,8 @@ export interface PriceTier {
   output?: number;
   cacheRead?: number;
   cacheWrite?: number;
+  cacheWrite1h?: number;
+  cacheWrite12h?: number;
   reasoning?: number;
 }
 
@@ -14,7 +16,12 @@ export interface Pricing {
   input?: number;
   output?: number;
   cacheRead?: number;
+  /** Cache writes with the default lifetime (Anthropic 5m, OpenAI 30m). */
   cacheWrite?: number;
+  /** Anthropic 1h cache writes. Defaults to 2x `input`. Like `cacheWrite`, a model-level value doesn't follow tiers. */
+  cacheWrite1h?: number;
+  /** OpenAI 12h cache writes. Defaults to 2.5x `input` when `cacheWrite` is listed, else `input`. */
+  cacheWrite12h?: number;
   /** Only set when the provider lists a separate reasoning price. */
   reasoning?: number;
   tiers?: PriceTier[];
@@ -103,7 +110,12 @@ export interface TokenBuckets {
   output: number;
   reasoning: number;
   cacheRead: number;
+  /** All cache writes, including the long-lived ones below. */
   cacheWrite: number;
+  /** Part of `cacheWrite` written to Anthropic's 1h cache. Only set when non-zero. */
+  cacheWrite1h?: number;
+  /** Part of `cacheWrite` written to OpenAI's 12h cache. Only set when non-zero. */
+  cacheWrite12h?: number;
 }
 
 /**

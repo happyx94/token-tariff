@@ -202,3 +202,122 @@ test("models.dev catalogs work as `providers` / `catalog` overrides", () => {
   const tier = fromModelsDev(md).providers.custom["m-1"].pricing.tiers;
   assert.deepEqual(tier, [{ above: 200000, input: 5 }]);
 });
+
+// Cache writes by lifetime. acme:chat-1 is input 3, cacheWrite 3.75 (1.25x).
+test("Anthropic usage: 1h cache writes cost 2x input, 5m writes the cacheWrite price", () => {
+  const usage = {
+    input_tokens: 10,
+    output_tokens: 5,
+    cache_creation_input_tokens: 3_000_000,
+    cache_creation: { ephemeral_5m_input_tokens: 2_000_000, ephemeral_1h_input_tokens: 1_000_000 },
+  };
+  assert.deepEqual(toBuckets(usage), {
+    input: 10, output: 5, reasoning: 0, cacheRead: 0, cacheWrite: 3_000_000, cacheWrite1h: 1_000_000,
+  });
+  close(t.estimateCost({ modelId: "acme:chat-1", usage }).cacheWriteUSD, 2 * 3.75 + 6);
+  // cache_creation without the total still counts
+  const b = toBuckets({ input_tokens: 0, output_tokens: 0, cache_creation: { ephemeral_1h_input_tokens: 40 } });
+  assert.equal(b.cacheWrite, 40);
+  assert.equal(b.cacheWrite1h, 40);
+  // zero 1h writes leave the bucket shape alone
+  const z = toBuckets({ input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 5, cache_creation: { ephemeral_5m_input_tokens: 5, ephemeral_1h_input_tokens: 0 } });
+  assert.deepEqual(z, { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 5 });
+});
+
+test("OpenAI responses usage: cache writes are part of input_tokens, 12h writes cost 2.5x", () => {
+  const usage = {
+    input_tokens: 12_000,
+    input_tokens_details: {
+      cached_tokens: 4_000,
+      cache_write_tokens: 7_000,
+      cache_write_tokens_details: { ttl_30m_tokens: 3_000, ttl_12h_tokens: 4_000 },
+    },
+    output_tokens: 100,
+    output_tokens_details: { reasoning_tokens: 0 },
+  };
+  assert.deepEqual(toBuckets(usage), {
+    input: 1_000, output: 100, reasoning: 0, cacheRead: 4_000, cacheWrite: 7_000, cacheWrite12h: 4_000,
+  });
+  const c = t.estimateCost({ modelId: "acme:chat-1", usage });
+  close(c.inputUSD, (1_000 * 3) / 1e6);
+  close(c.cacheWriteUSD, (3_000 * 3.75 + 4_000 * 7.5) / 1e6);
+});
+
+test("OpenAI chat usage: cache_write_tokens come out of prompt_tokens", () => {
+  const b = toBuckets({
+    prompt_tokens: 5_000,
+    prompt_tokens_details: { cached_tokens: 1_000, cache_write_tokens: 3_000 },
+    completion_tokens: 10,
+  });
+  assert.deepEqual(b, { input: 1_000, output: 10, reasoning: 0, cacheRead: 1_000, cacheWrite: 3_000 });
+});
+
+test("Bedrock Converse usage: cache tokens are separate from inputTokens", () => {
+  const usage = {
+    inputTokens: 100,
+    outputTokens: 20,
+    totalTokens: 1_620,
+    cacheReadInputTokens: 500,
+    cacheWriteInputTokens: 1_000,
+    cacheDetails: [{ ttl: "1h", inputTokens: 600 }, { ttl: "5m", inputTokens: 400 }],
+  };
+  assert.deepEqual(toBuckets(usage), {
+    input: 100, output: 20, reasoning: 0, cacheRead: 500, cacheWrite: 1_000, cacheWrite1h: 600,
+  });
+  const plain = toBuckets({ inputTokens: 100, outputTokens: 20, totalTokens: 120, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 });
+  assert.deepEqual(plain, { input: 100, output: 20, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
+  // the normalized prompt count includes the cache tokens
+  assert.equal(t.getUsage({ modelId: "acme:chat-1", usage }).context.maxTotal, 200_000);
+});
+
+test("Gemini usage: tool-use prompt tokens are billed as input", () => {
+  const b = toBuckets({ promptTokenCount: 1000, cachedContentTokenCount: 400, toolUsePromptTokenCount: 250, candidatesTokenCount: 10 });
+  assert.deepEqual(b, { input: 850, output: 10, reasoning: 0, cacheRead: 400, cacheWrite: 0 });
+});
+
+test("explicit long-lived writes are part of cacheWrites; prices can be set per model", () => {
+  const cat = createCatalog([
+    { provider: "x", model: "m", limits: {}, pricing: { input: 1, output: 1, cacheWrite: 1.25, cacheWrite1h: 3, cacheWrite12h: 4 } },
+    { provider: "x", model: "tiered", limits: {}, pricing: { input: 1, output: 1, tiers: [{ above: 100, input: 10 }] } },
+    { provider: "x", model: "noinput", limits: {}, pricing: { output: 1 } },
+  ]);
+  const tt = createTariff(cat);
+  const usage = { cacheWrites: 4_000_000, cacheWrites1h: 1_000_000, cacheWrites12h: 1_000_000 };
+  close(tt.estimateCost({ modelId: "x:m", usage }).cacheWriteUSD, 2 * 1.25 + 3 + 4);
+  // only the long bucket given: total follows it
+  assert.equal(toBuckets({ cacheWrite1h: 7 }).cacheWrite, 7);
+  // the multiplier follows the active tier's input price
+  close(tt.estimateCost({ modelId: "x:tiered", usage: { cacheWrites1h: 1_000_000 } }).cacheWriteUSD, 20);
+  // no input price, no cache price: no number, same as before
+  assert.equal(tt.estimateCost({ modelId: "x:noinput", usage: { cacheWrites1h: 10 } }).cacheWriteUSD, undefined);
+  assert.equal(tt.estimateCost({ modelId: "x:noinput", usage: { cacheWrites: 10 } }).cacheWriteUSD, undefined);
+});
+
+test("breakdownTokens and normalizeUsage count long-lived writes once", async () => {
+  const { breakdownTokens, normalizeUsage } = await import("../dist/core.js");
+  const usage = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 100, cache_creation: { ephemeral_1h_input_tokens: 100 } };
+  assert.equal(breakdownTokens(usage).cacheWrites, 100);
+  assert.equal(normalizeUsage(usage).input, 110);
+});
+
+test("12h writes on a model with no write price cost the input price; tiers apply to 1h writes", () => {
+  const cat = createCatalog([
+    { provider: "o", model: "old", limits: {}, pricing: { input: 2, output: 8, cacheRead: 0.5 } },
+    { provider: "a", model: "h", limits: {}, pricing: { input: 0.1, output: 0.5, cacheWrite: 0.125, tiers: [{ above: 100_000, input: 0.5, cacheWrite: 0.625 }] } },
+    { provider: "x", model: "nowrite", limits: {}, pricing: { output: 1, cacheWrite: 3.75 } },
+  ]);
+  const tt = createTariff(cat);
+  const oai = {
+    input_tokens: 1_000_000,
+    input_tokens_details: { cached_tokens: 0, cache_write_tokens: 1_000_000, cache_write_tokens_details: { ttl_30m_tokens: 0, ttl_12h_tokens: 1_000_000 } },
+    output_tokens: 0,
+    output_tokens_details: {},
+  };
+  close(tt.estimateCost({ modelId: "o:old", usage: oai }).cacheWriteUSD, 2);
+  const small = { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 50_000, cache_creation: { ephemeral_1h_input_tokens: 50_000 } };
+  close(tt.estimateCost({ modelId: "a:h", usage: small }).cacheWriteUSD, (50_000 * 0.2) / 1e6);
+  const big = { input_tokens: 10, output_tokens: 0, cache_creation_input_tokens: 200_000, cache_creation: { ephemeral_1h_input_tokens: 200_000 } };
+  close(tt.estimateCost({ modelId: "a:h", usage: big }).cacheWriteUSD, (200_000 * 1) / 1e6);
+  // no input price: long writes fall back to the cacheWrite price instead of $0
+  close(tt.estimateCost({ modelId: "x:nowrite", usage: { cacheWrites1h: 1_000_000 } }).cacheWriteUSD, 3.75);
+});

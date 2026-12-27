@@ -45,3 +45,13 @@ const t = createTariff(cat);
 const n: number | undefined = t.getContext({ modelId }).maxTotal;
 
 export { c3, costUSD, reasoningCost, cacheCost, c, c2, u, m, n };
+
+// Optional long-lived cache write prices and buckets.
+import { createCatalog, toBuckets, type TokenBuckets } from "token-tariff/core";
+const longCat: Catalog = createCatalog([
+  { provider: "p", model: "m", limits: {}, pricing: { input: 1, cacheWrite1h: 2, cacheWrite12h: 2.5, tiers: [{ above: 1, cacheWrite1h: 3 }] } },
+]);
+const lb: TokenBuckets = toBuckets({ input_tokens: 1, output_tokens: 1 });
+const w1h: number | undefined = lb.cacheWrite1h;
+void longCat;
+void w1h;

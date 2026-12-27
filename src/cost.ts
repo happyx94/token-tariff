@@ -12,12 +12,30 @@ const has = (u: Record<string, unknown>, ...keys: string[]) => keys.some((k) => 
  * Split a usage object into separately billed buckets.
  *
  * Explicit buckets (`input`, `output`, `cacheReads`, `cacheWrites`, `reasoningTokens`)
- * are taken as given and added up. Provider and AI SDK shapes are unpacked using
+ * are taken as given and added up. `cacheWrites1h` / `cacheWrites12h` are the part
+ * of `cacheWrites` that went to the longer cache. Provider and AI SDK shapes are unpacked using
  * each one's own rules, so cached input and reasoning output are not counted twice.
  */
 export function toBuckets(usage: UsageInput): TokenBuckets {
   const u = obj(usage);
   const b: TokenBuckets = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+
+  // Amazon Bedrock Converse: inputTokens excludes cache reads and writes; cacheDetails splits writes by TTL.
+  if (has(u, "cacheReadInputTokens", "cacheWriteInputTokens", "cacheDetails")) {
+    b.input = num(u.inputTokens) ?? 0;
+    b.output = num(u.outputTokens) ?? 0;
+    b.cacheRead = num(u.cacheReadInputTokens) ?? 0;
+    let detailed = 0;
+    let w1h = 0;
+    for (const d of Array.isArray(u.cacheDetails) ? u.cacheDetails : []) {
+      const n = num(obj(d).inputTokens) ?? 0;
+      detailed += n;
+      if (obj(d).ttl === "1h") w1h += n;
+    }
+    b.cacheWrite = Math.max(num(u.cacheWriteInputTokens) ?? 0, detailed);
+    setLong(b, "cacheWrite1h", w1h);
+    return b;
+  }
 
   // AI SDK LanguageModelUsage: inputTokens includes cached tokens, outputTokens includes reasoning.
   if (has(u, "inputTokens", "outputTokens", "inputTokenDetails", "outputTokenDetails", "cachedInputTokens")) {
@@ -44,18 +62,27 @@ export function toBuckets(usage: UsageInput): TokenBuckets {
     const cd = obj(u.completion_tokens_details);
     const prompt = num(u.prompt_tokens) ?? 0;
     b.cacheRead = num(pd.cached_tokens) ?? num(u.prompt_cache_hit_tokens) ?? 0;
-    b.input = Math.max(0, prompt - b.cacheRead);
+    // GPT-5.6 and later bill cache writes; they are part of prompt_tokens, apart from cached_tokens.
+    // OpenAI documents the 12h lifetime for the responses API only, so there is no TTL split here.
+    b.cacheWrite = num(pd.cache_write_tokens) ?? 0;
+    b.input = Math.max(0, prompt - b.cacheRead - b.cacheWrite);
     b.reasoning = num(cd.reasoning_tokens) ?? 0;
     b.output = Math.max(0, (num(u.completion_tokens) ?? 0) - b.reasoning);
     return b;
   }
 
-  // OpenAI responses API: input_tokens includes cached, output_tokens includes reasoning.
+  // OpenAI responses API: input_tokens includes cache reads and writes, output_tokens includes reasoning.
   if (has(u, "input_tokens_details", "output_tokens_details")) {
     const inD = obj(u.input_tokens_details);
     const outD = obj(u.output_tokens_details);
+    const wD = obj(inD.cache_write_tokens_details);
     b.cacheRead = num(inD.cached_tokens) ?? 0;
-    b.input = Math.max(0, (num(u.input_tokens) ?? 0) - b.cacheRead);
+    // ttl_30m_tokens and ttl_12h_tokens don't overlap and add up to cache_write_tokens.
+    const w30m = num(wD.ttl_30m_tokens) ?? 0;
+    const w12h = num(wD.ttl_12h_tokens) ?? 0;
+    b.cacheWrite = Math.max(num(inD.cache_write_tokens) ?? 0, w30m + w12h);
+    setLong(b, "cacheWrite12h", w12h);
+    b.input = Math.max(0, (num(u.input_tokens) ?? 0) - b.cacheRead - b.cacheWrite);
     b.reasoning = num(outD.reasoning_tokens) ?? 0;
     b.output = Math.max(0, (num(u.output_tokens) ?? 0) - b.reasoning);
     return b;
@@ -66,14 +93,21 @@ export function toBuckets(usage: UsageInput): TokenBuckets {
     b.input = num(u.input_tokens) ?? 0;
     b.output = num(u.output_tokens) ?? 0;
     b.cacheRead = num(u.cache_read_input_tokens) ?? 0;
-    b.cacheWrite = num(u.cache_creation_input_tokens) ?? 0;
+    // cache_creation splits writes by lifetime; 1h writes cost more than 5m ones.
+    const cc = obj(u.cache_creation);
+    const w5m = num(cc.ephemeral_5m_input_tokens) ?? 0;
+    const w1h = num(cc.ephemeral_1h_input_tokens) ?? 0;
+    b.cacheWrite = Math.max(num(u.cache_creation_input_tokens) ?? 0, w5m + w1h);
+    setLong(b, "cacheWrite1h", w1h);
     return b;
   }
 
-  // Gemini: promptTokenCount includes cached content; thoughts are reported apart from candidates.
+  // Gemini: promptTokenCount includes cached content; tool-use prompt tokens and thoughts
+  // are reported apart and billed as input and output.
   if (has(u, "promptTokenCount", "candidatesTokenCount")) {
     b.cacheRead = num(u.cachedContentTokenCount) ?? 0;
-    b.input = Math.max(0, (num(u.promptTokenCount) ?? 0) - b.cacheRead);
+    b.input =
+      Math.max(0, (num(u.promptTokenCount) ?? 0) - b.cacheRead) + (num(u.toolUsePromptTokenCount) ?? 0);
     b.output = num(u.candidatesTokenCount) ?? 0;
     b.reasoning = num(u.thoughtsTokenCount) ?? 0;
     return b;
@@ -85,7 +119,17 @@ export function toBuckets(usage: UsageInput): TokenBuckets {
   b.cacheRead = num(u.cacheReads) ?? num(u.cacheRead) ?? 0;
   b.cacheWrite = num(u.cacheWrites) ?? num(u.cacheWrite) ?? 0;
   b.reasoning = num(u.reasoningTokens) ?? num(u.reasoning) ?? 0;
+  const w1h = num(u.cacheWrites1h) ?? num(u.cacheWrite1h) ?? 0;
+  const w12h = num(u.cacheWrites12h) ?? num(u.cacheWrite12h) ?? 0;
+  b.cacheWrite = Math.max(b.cacheWrite, w1h + w12h);
+  setLong(b, "cacheWrite1h", w1h);
+  setLong(b, "cacheWrite12h", w12h);
   return b;
+}
+
+/** Long-lived writes are a part of cacheWrite; only set when there are any. */
+function setLong(b: TokenBuckets, key: "cacheWrite1h" | "cacheWrite12h", n: number) {
+  if (n > 0) b[key] = Math.min(n, b.cacheWrite);
 }
 
 /** Tokens that occupy the context window. */
@@ -99,6 +143,30 @@ function activeTier(tiers: PriceTier[] | undefined, prompt: number): PriceTier |
   return hit;
 }
 
+function writeCost(
+  b: TokenBuckets,
+  short: number | undefined,
+  oneHour: number | undefined,
+  twelveHours: number | undefined,
+): number | undefined {
+  const w1h = b.cacheWrite1h ?? 0;
+  const w12h = b.cacheWrite12h ?? 0;
+  const parts: Array<[number, number | undefined]> = [
+    [Math.max(0, b.cacheWrite - w1h - w12h), short],
+    [w1h, oneHour ?? short],
+    [w12h, twelveHours ?? short],
+  ];
+  // Same rule as the other buckets: tokens with no price give no number.
+  if (short === undefined && w1h === 0 && w12h === 0) return undefined;
+  let usd = 0;
+  for (const [tokens, rate] of parts) {
+    if (tokens === 0) continue;
+    if (rate === undefined) return undefined;
+    usd += tokens * rate * PER_TOKEN;
+  }
+  return usd;
+}
+
 const PER_TOKEN = 1 / 1_000_000;
 
 /**
@@ -106,6 +174,8 @@ const PER_TOKEN = 1 / 1_000_000;
  *
  * Fallbacks: reasoning tokens use the output price unless a reasoning price is
  * listed; cache reads and writes use the input price when no cache price is listed.
+ * Anthropic 1h cache writes cost 2x the input price and OpenAI 12h writes 2.5x,
+ * unless `cacheWrite1h` / `cacheWrite12h` prices are set.
  * Long-context tiers apply to the whole request once prompt tokens pass the threshold.
  */
 export function costFor(model: ModelInfo | undefined, usage: UsageInput): CostBreakdown {
@@ -118,6 +188,11 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput): CostBr
   const reasoning = t?.reasoning ?? p.reasoning ?? output;
   const cacheRead = t?.cacheRead ?? p.cacheRead ?? input;
   const cacheWrite = t?.cacheWrite ?? p.cacheWrite ?? input;
+  const times = (rate: number | undefined, k: number) => (rate === undefined ? undefined : rate * k);
+  const cacheWrite1h = t?.cacheWrite1h ?? p.cacheWrite1h ?? times(input, 2);
+  // Models before GPT-5.6 list no write price and have no write charge.
+  const listsWrite = (t?.cacheWrite ?? p.cacheWrite) !== undefined;
+  const cacheWrite12h = t?.cacheWrite12h ?? p.cacheWrite12h ?? (listsWrite ? times(input, 2.5) : input);
 
   const part = (tokens: number, rate: number | undefined) =>
     rate === undefined ? undefined : tokens * rate * PER_TOKEN;
@@ -127,7 +202,7 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput): CostBr
     outputUSD: part(b.output, output),
     reasoningUSD: part(b.reasoning, reasoning),
     cacheReadUSD: part(b.cacheRead, cacheRead),
-    cacheWriteUSD: part(b.cacheWrite, cacheWrite),
+    cacheWriteUSD: writeCost(b, cacheWrite, cacheWrite1h, cacheWrite12h),
   };
   const parts = [res.inputUSD, res.outputUSD, res.reasoningUSD, res.cacheReadUSD, res.cacheWriteUSD].filter(
     (v): v is number => v !== undefined,

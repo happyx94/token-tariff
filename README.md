@@ -33,7 +33,17 @@ estimateCost({
 });
 ```
 
-Explicit buckets are added up as given. Provider and AI SDK shapes are unpacked with their own rules, so cached input and reasoning tokens are not billed twice.
+Explicit buckets are added up as given. Provider and AI SDK shapes are unpacked with their own rules, so cached input and reasoning tokens are not billed twice. Raw Amazon Bedrock Converse usage works too.
+
+Cache writes are priced by lifetime when the usage says which one was used:
+
+| Usage field | Price |
+| --- | --- |
+| Anthropic `cache_creation.ephemeral_1h_input_tokens`, Bedrock `cacheDetails` with `ttl: "1h"` | 2x input |
+| OpenAI `cache_write_tokens_details.ttl_12h_tokens` | 2.5x input (input price on models with no write price) |
+| other cache writes (Anthropic 5m, OpenAI 30m) | the model's cache write price, or the input price if none is listed |
+
+With explicit buckets, pass `cacheWrites1h` or `cacheWrites12h` as the part of `cacheWrites` that went to the longer cache. To use your own prices, set `cacheWrite1h` / `cacheWrite12h` in a model's `pricing`.
 
 Prices are USD per 1M tokens. Unknown models, or models without prices, return `{}` (so `totalUSD` is `undefined`).
 
