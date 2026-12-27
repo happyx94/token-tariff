@@ -27,7 +27,12 @@ export interface TokenBreakdown {
   output: number;
   total: number;
   cacheReads: number;
+  /** All cache writes, including the long-lived ones below. */
   cacheWrites: number;
+  /** Part of `cacheWrites` written to the 1h cache (Anthropic, Bedrock). Only set when non-zero. */
+  cacheWrites1h?: number;
+  /** Part of `cacheWrites` written to OpenAI's 12h cache. Only set when non-zero. */
+  cacheWrites12h?: number;
   reasoningTokens: number;
 }
 
@@ -94,6 +99,8 @@ export function breakdownTokens(usage: UsageInput): TokenBreakdown {
     total: promptTokens(b) + b.output + b.reasoning,
     cacheReads: b.cacheRead,
     cacheWrites: b.cacheWrite,
+    ...(b.cacheWrite1h ? { cacheWrites1h: b.cacheWrite1h } : {}),
+    ...(b.cacheWrite12h ? { cacheWrites12h: b.cacheWrite12h } : {}),
     reasoningTokens: b.reasoning,
   };
 }

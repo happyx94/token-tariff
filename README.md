@@ -45,6 +45,10 @@ Cache writes are priced by lifetime when the usage says which one was used:
 
 With explicit buckets, pass `cacheWrites1h` or `cacheWrites12h` as the part of `cacheWrites` that went to the longer cache. To use your own prices, set `cacheWrite1h` / `cacheWrite12h` in a model's `pricing`.
 
+AI SDK usage only gives a total for cache writes. On AI SDK 6 and later, `result.usage.raw` carries the provider's own usage, and the lifetime split is read from there (Anthropic, OpenAI responses, Bedrock). `totalUsage` from a multi-step call drops `raw`, so price each step's `usage` (`result.steps`) if you use 1h or 12h caching.
+
+`breakdownTokens()` returns `cacheWrites1h` / `cacheWrites12h` when there are any, and its output can be passed back in as explicit buckets.
+
 Prices are USD per 1M tokens. Unknown models, or models without prices, return `{}` (so `totalUSD` is `undefined`).
 
 ### Model ids

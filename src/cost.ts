@@ -15,8 +15,13 @@ const has = (u: Record<string, unknown>, ...keys: string[]) => keys.some((k) => 
  * are taken as given and added up. `cacheWrites1h` / `cacheWrites12h` are the part
  * of `cacheWrites` that went to the longer cache. Provider and AI SDK shapes are unpacked using
  * each one's own rules, so cached input and reasoning output are not counted twice.
+ * For AI SDK usage, the cache lifetime split is read from `usage.raw` when it is there.
  */
 export function toBuckets(usage: UsageInput): TokenBuckets {
+  return bucketsOf(usage, true);
+}
+
+function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
   const u = obj(usage);
   const b: TokenBuckets = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
 
@@ -53,6 +58,13 @@ export function toBuckets(usage: UsageInput): TokenBuckets {
     const totalOut = num(u.outputTokens) ?? 0;
     b.reasoning = num(outD.reasoningTokens) ?? num(u.reasoningTokens) ?? 0;
     b.output = num(outD.textTokens) ?? Math.max(0, totalOut - b.reasoning);
+    // v6 and later pass the provider's own usage through as `raw`. The SDK totals don't
+    // say which cache lifetime a write used, so take that split from the raw usage.
+    if (readRaw && u.raw && typeof u.raw === "object") {
+      const r = bucketsOf(u.raw, false);
+      setLong(b, "cacheWrite1h", r.cacheWrite1h ?? 0);
+      setLong(b, "cacheWrite12h", r.cacheWrite12h ?? 0);
+    }
     return b;
   }
 
@@ -72,7 +84,9 @@ export function toBuckets(usage: UsageInput): TokenBuckets {
   }
 
   // OpenAI responses API: input_tokens includes cache reads and writes, output_tokens includes reasoning.
-  if (has(u, "input_tokens_details", "output_tokens_details")) {
+  // Anthropic usage can carry output_tokens_details too (thinking_tokens), so its cache fields win.
+  const anthropicCache = has(u, "cache_creation_input_tokens", "cache_read_input_tokens", "cache_creation");
+  if (has(u, "input_tokens_details") || (has(u, "output_tokens_details") && !anthropicCache)) {
     const inD = obj(u.input_tokens_details);
     const outD = obj(u.output_tokens_details);
     const wD = obj(inD.cache_write_tokens_details);
@@ -129,7 +143,9 @@ export function toBuckets(usage: UsageInput): TokenBuckets {
 
 /** Long-lived writes are a part of cacheWrite; only set when there are any. */
 function setLong(b: TokenBuckets, key: "cacheWrite1h" | "cacheWrite12h", n: number) {
-  if (n > 0) b[key] = Math.min(n, b.cacheWrite);
+  const other = key === "cacheWrite1h" ? (b.cacheWrite12h ?? 0) : (b.cacheWrite1h ?? 0);
+  const v = Math.min(n, Math.max(0, b.cacheWrite - other));
+  if (v > 0) b[key] = v;
 }
 
 /** Tokens that occupy the context window. */

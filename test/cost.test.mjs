@@ -321,3 +321,124 @@ test("12h writes on a model with no write price cost the input price; tiers appl
   // no input price: long writes fall back to the cacheWrite price instead of $0
   close(tt.estimateCost({ modelId: "x:nowrite", usage: { cacheWrites1h: 1_000_000 } }).cacheWriteUSD, 3.75);
 });
+
+test("breakdownTokens reports the long-lived part of cache writes", async () => {
+  const { breakdownTokens } = await import("../dist/core.js");
+  const a = { input_tokens: 10, output_tokens: 5, cache_creation_input_tokens: 300, cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 100 } };
+  assert.deepEqual(breakdownTokens(a), {
+    input: 10, output: 5, total: 315, cacheReads: 0, cacheWrites: 300, cacheWrites1h: 100, reasoningTokens: 0,
+  });
+  const o = {
+    input_tokens: 1_000,
+    input_tokens_details: { cached_tokens: 0, cache_write_tokens: 600, cache_write_tokens_details: { ttl_30m_tokens: 200, ttl_12h_tokens: 400 } },
+    output_tokens: 0,
+    output_tokens_details: {},
+  };
+  assert.equal(breakdownTokens(o).cacheWrites12h, 400);
+  assert.equal("cacheWrites1h" in breakdownTokens(o), false);
+  // no long-lived writes: same shape as before
+  assert.deepEqual(Object.keys(breakdownTokens({ input: 1, cacheWrites: 5 })).sort(), [
+    "cacheReads", "cacheWrites", "input", "output", "reasoningTokens", "total",
+  ]);
+  // the output can be fed back in and prices the same
+  const tt = createTariff(createCatalog([{ provider: "x", model: "m", limits: {}, pricing: { input: 1, output: 1, cacheWrite: 1.25 } }]));
+  const back = breakdownTokens(a);
+  close(tt.estimateCost({ modelId: "x:m", usage: back }).totalUSD, tt.estimateCost({ modelId: "x:m", usage: a }).totalUSD);
+});
+
+test("AI SDK usage: the cache lifetime split comes from usage.raw", () => {
+  // @ai-sdk/anthropic: inputTokens is the full prompt, raw is Anthropic's own usage.
+  const anthropic = {
+    inputTokens: 3_000_010,
+    inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 3_000_000 },
+    outputTokens: 5,
+    outputTokenDetails: { textTokens: 5, reasoningTokens: undefined },
+    totalTokens: 3_000_015,
+    raw: {
+      input_tokens: 10,
+      output_tokens: 5,
+      cache_creation_input_tokens: 3_000_000,
+      cache_creation: { ephemeral_5m_input_tokens: 2_000_000, ephemeral_1h_input_tokens: 1_000_000 },
+    },
+  };
+  assert.deepEqual(toBuckets(anthropic), {
+    input: 10, output: 5, reasoning: 0, cacheRead: 0, cacheWrite: 3_000_000, cacheWrite1h: 1_000_000,
+  });
+  close(t.estimateCost({ modelId: "acme:chat-1", usage: anthropic }).cacheWriteUSD, 2 * 3.75 + 6);
+  // same usage without raw (multi-step totals drop it): every write at the short price
+  const { raw, ...noRaw } = anthropic;
+  close(t.estimateCost({ modelId: "acme:chat-1", usage: noRaw }).cacheWriteUSD, 3 * 3.75);
+
+  // @ai-sdk/openai responses: raw is the responses usage object
+  const openai = {
+    inputTokens: 12_000,
+    inputTokenDetails: { noCacheTokens: 1_000, cacheReadTokens: 4_000, cacheWriteTokens: 7_000 },
+    outputTokens: 100,
+    outputTokenDetails: { textTokens: 100, reasoningTokens: 0 },
+    raw: {
+      input_tokens: 12_000,
+      input_tokens_details: { cached_tokens: 4_000, cache_write_tokens: 7_000, cache_write_tokens_details: { ttl_30m_tokens: 3_000, ttl_12h_tokens: 4_000 } },
+      output_tokens: 100,
+      output_tokens_details: { reasoning_tokens: 0 },
+    },
+  };
+  assert.equal(toBuckets(openai).cacheWrite12h, 4_000);
+  assert.equal(toBuckets(openai).input, 1_000);
+
+  // @ai-sdk/amazon-bedrock: raw is the Converse usage
+  const bedrock = {
+    inputTokens: 1_600,
+    inputTokenDetails: { noCacheTokens: 100, cacheReadTokens: 500, cacheWriteTokens: 1_000 },
+    outputTokens: 20,
+    outputTokenDetails: { textTokens: 20 },
+    raw: { inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 500, cacheWriteInputTokens: 1_000, cacheDetails: [{ ttl: "1h", inputTokens: 600 }] },
+  };
+  assert.equal(toBuckets(bedrock).cacheWrite1h, 600);
+
+  // the SDK totals stay in charge: raw can't add writes the SDK didn't report
+  const capped = { ...anthropic, inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 500_000 } };
+  assert.equal(toBuckets(capped).cacheWrite, 500_000);
+  assert.equal(toBuckets(capped).cacheWrite1h, 500_000);
+  // junk or nested raw is ignored
+  assert.equal(toBuckets({ ...noRaw, raw: "x" }).cacheWrite1h, undefined);
+  assert.equal(toBuckets({ ...noRaw, raw: { ...noRaw, raw: anthropic.raw } }).cacheWrite1h, undefined);
+});
+
+test("Anthropic usage with thinking token details keeps its cache tokens", () => {
+  const raw = {
+    input_tokens: 10,
+    output_tokens: 50,
+    output_tokens_details: { thinking_tokens: 20 },
+    cache_read_input_tokens: 7,
+    cache_creation_input_tokens: 300,
+    cache_creation: { ephemeral_5m_input_tokens: 200, ephemeral_1h_input_tokens: 100 },
+  };
+  assert.deepEqual(toBuckets(raw), { input: 10, output: 50, reasoning: 0, cacheRead: 7, cacheWrite: 300, cacheWrite1h: 100 });
+  const sdk = {
+    inputTokens: 317,
+    inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 7, cacheWriteTokens: 300 },
+    outputTokens: 50,
+    outputTokenDetails: { textTokens: 30, reasoningTokens: 20 },
+    raw,
+  };
+  assert.equal(toBuckets(sdk).cacheWrite1h, 100);
+  // OpenAI responses usage without input details still goes to the responses branch
+  assert.equal(toBuckets({ input_tokens: 5, output_tokens: 9, output_tokens_details: { reasoning_tokens: 4 } }).reasoning, 4);
+});
+
+test("AI SDK raw in shapes with no lifetime split changes nothing", () => {
+  const base = {
+    inputTokens: 1_000,
+    inputTokenDetails: { noCacheTokens: 200, cacheReadTokens: 300, cacheWriteTokens: 500 },
+    outputTokens: 10,
+    outputTokenDetails: { textTokens: 10 },
+  };
+  const chat = { prompt_tokens: 1_000, prompt_tokens_details: { cached_tokens: 300, cache_write_tokens: 500 }, completion_tokens: 10 };
+  const gemini = { promptTokenCount: 1_000, cachedContentTokenCount: 300, candidatesTokenCount: 10 };
+  assert.deepEqual(toBuckets({ ...base, raw: chat }), toBuckets(base));
+  assert.deepEqual(toBuckets({ ...base, raw: gemini }), toBuckets(base));
+  // 1h and 12h together never add up to more than the SDK's write total
+  const both = toBuckets({ ...base, inputTokenDetails: { ...base.inputTokenDetails, cacheWriteTokens: 10 }, raw: { cacheWrites: 10, cacheWrites1h: 8, cacheWrites12h: 8 } });
+  assert.equal(both.cacheWrite1h, 8);
+  assert.equal(both.cacheWrite12h, 2);
+});

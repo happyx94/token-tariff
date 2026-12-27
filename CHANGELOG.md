@@ -2,6 +2,13 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.4.0
+
+- AI SDK usage: 1h (Anthropic, Bedrock) and 12h (OpenAI) cache writes are priced at their own rate, read from `usage.raw` (AI SDK 6 and later). Before, every AI SDK cache write used the short-lived price, so 1h writes on Claude came out at 1.25x input instead of 2x.
+- `breakdownTokens()` adds `cacheWrites1h` and `cacheWrites12h` when they are above zero. Feeding its output back into `estimateCost` now gives the same price as the original usage.
+- Fix: raw Anthropic usage with `output_tokens_details` (thinking tokens) was read as OpenAI responses usage, which dropped its cache reads and writes.
+- `TokenBreakdown` has two new optional keys, so `keyof TokenBreakdown` grows.
+
 ## 0.3.0
 
 - Bundled data adds text models that models.dev only lists in its experimental v2 API, e.g. `openai:chat-latest`, `openai:gpt-5-search-api`, `alibaba:glm-5.3`. v1 entries always win. Models that also bill audio, video or images, and moderation endpoints, are left out. Prices use models.dev's own v2 to v1 rules: per-token text prices, context tiers, the default cache write lifetime.

@@ -112,7 +112,7 @@ export interface TokenBuckets {
   cacheRead: number;
   /** All cache writes, including the long-lived ones below. */
   cacheWrite: number;
-  /** Part of `cacheWrite` written to Anthropic's 1h cache. Only set when non-zero. */
+  /** Part of `cacheWrite` written to the 1h cache (Anthropic, Bedrock). Only set when non-zero. */
   cacheWrite1h?: number;
   /** Part of `cacheWrite` written to OpenAI's 12h cache. Only set when non-zero. */
   cacheWrite12h?: number;
