@@ -103,7 +103,13 @@ It takes a `generateText` result, `await`ed `streamText` steps (`{ steps: await 
 
 - The result's `usage` and `totalUsage` are not read. AI SDK 4 and 7 put the sum of all steps in `usage`, 5 and 6 put the last step there and the sum in `totalUsage`. Summing per step sidesteps that, and keeps what summed usage loses: each step's model, provider metadata, `raw` cache split and long-context tier.
 - Each step's model comes from the step: on AI SDK 6 and later, `response.modelId` and then `model.modelId`, both looked up in the step's own provider. On 4 and 5 steps don't name a provider, so pass `{ modelId }` (say `groq:openai/gpt-oss-120b`): its provider is used to look up `response.modelId`, and it is the fallback for steps that don't name a model the catalog knows.
-- AI SDK 4 and 5 keep some token counts in `providerMetadata`, and they are read from there: Anthropic cache reads and writes on 4, Anthropic cache writes and the 1h split on 5, OpenAI cached and reasoning tokens on 4. `estimateCost` does the same when you pass `providerMetadata`, which must come from the same step as `usage`. A result's `providerMetadata` is the last step's, so for a whole result use `estimateStepsCost`.
+- AI SDK 4 and 5 keep some token counts in `providerMetadata`, and they are read from there:
+  - AI SDK 4: Anthropic and Bedrock cache reads and writes, OpenAI cached and reasoning tokens. Google puts no token counts in its metadata on 4, so Gemini thinking and cached tokens can't be priced there.
+  - AI SDK 5: Anthropic and Bedrock cache writes, the Anthropic 1h split, and Google's own `usageMetadata` (Gemini thinking tokens are not part of `outputTokens` there).
+  - Through AI Gateway on 5: Anthropic's raw usage and Google's `usageMetadata`. Bedrock usage is left as the gateway reported it.
+  - Known gap: a Bedrock `streamText` step on 5 with no cache writes has no Bedrock metadata, so its cache reads are taken out of `inputTokens` and the input comes out low.
+
+  `estimateCost` does the same when you pass `providerMetadata`, which must come from the same step as `usage`. A result's `providerMetadata` is the last step's, so for a whole result use `estimateStepsCost`.
 - Totals are only set when every step was priced. Otherwise `unpriced` lists the steps that weren't, and each priced step still has its own cost. A step with no usage, or NaN counts (AI SDK 4 streams can report those), is unpriced rather than free.
 
 For a running total, pass a tracker to `onStepFinish` (or `onStepEnd` on AI SDK 7):

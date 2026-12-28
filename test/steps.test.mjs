@@ -199,11 +199,18 @@ test("AI SDK 5: Anthropic cache reads are not taken out of inputTokens when meta
   close(c.cacheReadUSD, 200 * 0.1 * M);
   // Without metadata the old OpenAI-style reading applies.
   close(t.estimateCost({ modelId: "anthropic:claude-haiku-4-5", usage }).inputUSD, 100 * M);
-  // Through AI Gateway the usage is left as is.
-  assert.equal(usageWithMetadata(usage, { ...pm, gateway: { cost: "0.1" } }), usage);
-  const viaGw = { usage: { ...usage, cachedInputTokens: 0 }, response: { modelId: "anthropic/claude-haiku-4.5" }, providerMetadata: { ...pm, gateway: { cost: "0.1" } } };
+  // Through AI Gateway the input side comes from Anthropic's raw usage, not the gateway's counts.
+  assert.deepEqual(usageWithMetadata(usage, { ...pm, gateway: { cost: "0.1" } }), {
+    input: 300,
+    output: 10,
+    reasoningTokens: 0,
+    cacheReads: 200,
+    cacheWrites: 0,
+  });
+  const viaGw = { usage: { ...usage, inputTokens: 500, cachedInputTokens: 0 }, response: { modelId: "anthropic/claude-haiku-4.5" }, providerMetadata: { ...pm, gateway: { cost: "0.1" } } };
   const g = t.estimateStepsCost([viaGw]);
   close(g.steps[0].inputUSD, 300 * M);
+  close(g.steps[0].cacheReadUSD, 200 * 0.1 * M);
   close(g.reported.totalUSD, 0.1);
 });
 

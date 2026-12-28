@@ -24,3 +24,27 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm pack --dry-run
+
+  # Catches breaking changes in the AI SDK's step and callback types.
+  ai-sdk-types:
+    name: AI SDK ${{ matrix.ai }} types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ai: 4, zod: 3 }
+          - { ai: 5, zod: 4 }
+          - { ai: 6, zod: 4 }
+          - { ai: 7, zod: 4 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm install --no-save ai@${{ matrix.ai }} zod@${{ matrix.zod }}
+      - run: npx tsc -p test/ai-sdk/tsconfig.v${{ matrix.ai }}.json

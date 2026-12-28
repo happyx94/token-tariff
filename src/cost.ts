@@ -60,7 +60,10 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
     else b.input = Math.max(0, totalIn - b.cacheRead - b.cacheWrite);
     const totalOut = num(u.outputTokens) ?? 0;
     b.reasoning = num(outD.reasoningTokens) ?? num(u.reasoningTokens) ?? 0;
-    b.output = num(outD.textTokens) ?? Math.max(0, totalOut - b.reasoning);
+    // AI SDK 5 Google reports thinking apart from outputTokens. Reasoning larger than the
+    // output total can only mean that (OpenAI's reasoning is part of it), so treat it as additive.
+    if (outD.textTokens === undefined && u.outputTokenDetails === undefined && b.reasoning > totalOut) b.output = totalOut;
+    else b.output = num(outD.textTokens) ?? Math.max(0, totalOut - b.reasoning);
     // v6 and later pass the provider's own usage through as `raw`. The SDK totals don't
     // say which cache lifetime a write used, so take that split from the raw usage.
     if (readRaw && u.raw && typeof u.raw === "object") {

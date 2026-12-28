@@ -2,6 +2,15 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.7.0
+
+- Amazon Bedrock on AI SDK 4 and 5: cache writes are read from `providerMetadata.bedrock`, and reads too on 4. On 5, Bedrock's `inputTokens` already leaves out cache reads, so they are no longer taken out of it a second time.
+- Google and Vertex on AI SDK 5: `providerMetadata.google.usageMetadata` is read. Gemini's thinking tokens are not part of `outputTokens` there, and before they were subtracted from it, which could price the output at zero. Without the metadata, reasoning larger than `outputTokens` is now read as additive for the same reason.
+- AI SDK 5 through AI Gateway: Anthropic cache reads and writes, including the 1h split, are read from Anthropic's raw usage in the metadata, and Google from `usageMetadata`. Bedrock through the gateway is still left as reported, since there is nothing to check its counts against.
+- Missing or NaN counts with provider metadata stay unpriced instead of being read as zero.
+- Google's metadata on AI SDK 4 has no token counts, so Gemini usage there is still read as is.
+- CI type-checks `estimateStepsCost`, `estimateCost` and the step tracker against the real `ai` 4, 5, 6 and 7 types.
+
 ## 0.6.0
 
 - New `estimateStepsCost(result)` for multi-step AI SDK calls (tool loops, agents). It prices each step with that step's own model, usage and provider metadata, then adds them up, and returns per-step costs, `unpriced` step numbers and summed gateway `reported` figures. Totals are only set when every step was priced. Works on AI SDK 4 through 7: `usage` / `totalUsage` are never read when `steps` is there, since their meaning changed between versions (sum on 4 and 7, last step on 5 and 6).
