@@ -8,6 +8,10 @@ const num = (v: unknown): number | undefined =>
 
 const has = (u: Record<string, unknown>, ...keys: string[]) => keys.some((k) => k in u);
 
+/** Amazon Bedrock under its catalog id, aliases or AI SDK provider name ("amazon-bedrock", "bedrock.converse"). */
+export const isBedrockProvider = (provider: unknown): boolean =>
+  typeof provider === "string" && /^(amazon-bedrock|aws-bedrock|bedrock|aws)([.:]|$)/i.test(provider.trim());
+
 const block = (pm: Record<string, unknown>, key: string) =>
   pm[key] && typeof pm[key] === "object" && !Array.isArray(pm[key]) ? obj(pm[key]) : undefined;
 
@@ -23,15 +27,24 @@ const block = (pm: Record<string, unknown>, key: string) =>
  *
  * When the metadata has them, returns explicit buckets built from both. Otherwise returns `usage`.
  * AI SDK 6 and later report all of this in the usage itself, so it is left alone.
+ *
+ * `opts.provider` names the provider that served the call when the metadata may not say. A Bedrock
+ * `streamText` step on AI SDK 5 with no cache writes has no `providerMetadata.bedrock`, but its
+ * `inputTokens` still leaves out the cache reads, so `provider: "amazon-bedrock"` keeps them additive.
  */
-export function usageWithMetadata(usage: UsageInput, providerMetadata: unknown): UsageInput {
+export function usageWithMetadata(
+  usage: UsageInput,
+  providerMetadata: unknown,
+  opts?: { provider?: string },
+): UsageInput {
   const u = obj(usage);
   const pm = obj(providerMetadata);
   const anthropic = block(pm, "anthropic");
   const openai = block(pm, "openai");
   const bedrock = block(pm, "bedrock");
   const google = block(pm, "google");
-  if (!anthropic && !openai && !bedrock && !google) return usage;
+  const servedByBedrock = isBedrockProvider(opts?.provider);
+  if (!anthropic && !openai && !bedrock && !google && !servedByBedrock) return usage;
 
   // AI SDK 4. OpenRouter's camelCase usage carries its own details and is read as is.
   if (has(u, "promptTokens", "completionTokens") && !has(u, "promptTokensDetails", "completionTokensDetails")) {
@@ -57,7 +70,11 @@ export function usageWithMetadata(usage: UsageInput, providerMetadata: unknown):
     return { input: prompt - c, output: completion - r, cacheReads: c, reasoningTokens: r };
   }
 
-  if (!has(u, "inputTokens", "outputTokens", "cachedInputTokens") || has(u, "inputTokenDetails", "outputTokenDetails", "raw"))
+  // Raw Bedrock Converse usage (cacheReadInputTokens, ...) is read by toBuckets as is.
+  if (
+    !has(u, "inputTokens", "outputTokens", "cachedInputTokens") ||
+    has(u, "inputTokenDetails", "outputTokenDetails", "raw", "cacheReadInputTokens", "cacheWriteInputTokens", "cacheDetails")
+  )
     return usage;
 
   // AI SDK 5 from here on. Missing counts stay unpriced, not free.
@@ -112,7 +129,7 @@ export function usageWithMetadata(usage: UsageInput, providerMetadata: unknown):
 
   // Amazon Bedrock: inputTokens is Converse's own, without cache reads and writes, and
   // cachedInputTokens holds the reads. Through AI Gateway there is no raw usage to check against.
-  if (bedrock && !pm.gateway) {
+  if ((bedrock || servedByBedrock) && !pm.gateway) {
     const reasoning = Math.min(num(u.reasoningTokens) ?? 0, out);
     return {
       input: inputTokens,
@@ -120,7 +137,7 @@ export function usageWithMetadata(usage: UsageInput, providerMetadata: unknown):
       reasoningTokens: reasoning,
       // On AI SDK 5 the reads are in the usage; the metadata only has writes.
       cacheReads: num(u.cachedInputTokens) ?? 0,
-      cacheWrites: num(obj(bedrock.usage).cacheWriteInputTokens) ?? 0,
+      cacheWrites: num(obj(bedrock?.usage).cacheWriteInputTokens) ?? 0,
     };
   }
   return usage;

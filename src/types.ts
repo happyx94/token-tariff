@@ -210,6 +210,11 @@ export type StepsInput = { readonly steps: readonly StepLike[] } | readonly Step
 export interface StepsCostOptions extends CatalogOptions {
   /** Model to price a step with when the step itself doesn't name one the catalog knows (AI SDK 4 and 5 streams). */
   modelId?: string;
+  /**
+   * Provider that served the steps, for AI SDK 4 and 5 steps, which don't name one (say "amazon-bedrock").
+   * Step models are looked up in it first, and its usage rules apply. AI SDK 6 and later steps name their own.
+   */
+  provider?: string;
 }
 
 /** One step's cost. */

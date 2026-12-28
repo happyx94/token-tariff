@@ -75,6 +75,177 @@ test("AI SDK 5 Bedrock through AI Gateway is left alone", () => {
   assert.equal(usageWithMetadata(usage, pm), usage);
 });
 
+// A Bedrock streamText step on AI SDK 5 only gets providerMetadata.bedrock when the response had
+// cache writes or a trace (@ai-sdk/amazon-bedrock 3.x doStream). Its inputTokens still leaves out reads.
+const bedrockStreamV5 = { inputTokens: 5000, outputTokens: 120, totalTokens: 5120, cachedInputTokens: 2000 };
+
+test("AI SDK 5 Bedrock stream with no metadata: a Bedrock model keeps cache reads additive", () => {
+  const c = t.estimateCost({ modelId: BEDROCK, usage: bedrockStreamV5 });
+  close(c.inputUSD, 5000 * M);
+  close(c.cacheReadUSD, 2000 * 0.1 * M);
+  close(c.totalUSD, (5000 + 120 * 5 + 2000 * 0.1) * M);
+  // Same through the positional form and with a bare Bedrock id.
+  close(t.estimateCost(BEDROCK, bedrockStreamV5).inputUSD, 5000 * M);
+  close(t.estimateCost("us.anthropic.claude-haiku-4-5-20251001-v1:0", bedrockStreamV5).inputUSD, 5000 * M);
+});
+
+test("provider option: usage is read with that provider's rules", () => {
+  // No Bedrock entry for this id, so it's priced at the Anthropic rate, but Bedrock counted the tokens.
+  const c = t.estimateCost({ modelId: "claude-haiku-4-5", usage: bedrockStreamV5, provider: "amazon-bedrock" });
+  close(c.inputUSD, 5000 * M);
+  // Without it, the reads come out of inputTokens as for most providers.
+  close(t.estimateCost({ modelId: "claude-haiku-4-5", usage: bedrockStreamV5 }).inputUSD, 3000 * M);
+  // Aliases and AI SDK provider names work.
+  for (const provider of ["bedrock", "Amazon-Bedrock", "aws", "bedrock.converse"])
+    close(t.estimateCost({ modelId: "claude-haiku-4-5", usage: bedrockStreamV5, provider }).inputUSD, 5000 * M);
+});
+
+test("provider option: the model is looked up in that provider first", () => {
+  const catalog2 = createCatalog([
+    { provider: "anthropic", model: "claude-x", limits: { context: 1000 }, pricing: { input: 1, output: 5 } },
+    { provider: "amazon-bedrock", model: "claude-x", limits: { context: 1000 }, pricing: { input: 1.1, output: 5.5 } },
+  ]);
+  const t2 = createTariff(catalog2);
+  const usage = { inputTokens: 1000, outputTokens: 100 };
+  close(t2.estimateCost({ modelId: "claude-x", usage }).totalUSD, (1000 + 500) * M);
+  close(t2.estimateCost({ modelId: "claude-x", usage, provider: "bedrock" }).totalUSD, (1100 + 550) * M);
+  close(t2.getUsage({ modelId: "claude-x", usage, provider: "bedrock" }).costUSD.totalUSD, (1100 + 550) * M);
+  // An unknown provider falls back to the normal lookup.
+  close(t2.estimateCost({ modelId: "claude-x", usage, provider: "nope" }).totalUSD, (1000 + 500) * M);
+});
+
+test("Bedrock provider does not change other usage shapes", () => {
+  const opts = { provider: "amazon-bedrock" };
+  // AI SDK 6 and later report the split themselves.
+  const v6 = { inputTokens: 7000, outputTokens: 120, inputTokenDetails: { noCacheTokens: 5000, cacheReadTokens: 2000 } };
+  assert.equal(usageWithMetadata(v6, undefined, opts), v6);
+  // AI SDK 4 with no metadata: promptTokens already leaves out the cache, nothing to fix.
+  const v4 = { promptTokens: 1200, completionTokens: 80 };
+  assert.equal(usageWithMetadata(v4, undefined, opts), v4);
+  // Through AI Gateway the counts are the gateway's, so they are left as reported.
+  assert.equal(usageWithMetadata(bedrockStreamV5, { gateway: { cost: "0.01" } }, opts), bedrockStreamV5);
+  // Another provider leaves AI SDK 5 usage alone.
+  assert.equal(usageWithMetadata(bedrockStreamV5, undefined, { provider: "openai" }), bedrockStreamV5);
+  assert.deepEqual(usageWithMetadata(bedrockStreamV5, undefined, opts), {
+    input: 5000,
+    output: 120,
+    reasoningTokens: 0,
+    cacheReads: 2000,
+    cacheWrites: 0,
+  });
+  // NaN counts stay unpriced.
+  const nan = { inputTokens: NaN, outputTokens: 120, cachedInputTokens: 2000 };
+  assert.equal(usageWithMetadata(nan, undefined, opts), nan);
+});
+
+test("steps: AI SDK 5 Bedrock stream steps with no metadata", () => {
+  // AI SDK 5 steps carry no model; response.modelId is the Bedrock id when the provider sends none.
+  const steps = [
+    { usage: bedrockStreamV5, response: { modelId: "us.anthropic.claude-haiku-4-5-20251001-v1:0" } },
+    {
+      usage: { inputTokens: 300, outputTokens: 40, cachedInputTokens: 7000 },
+      response: { modelId: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
+      providerMetadata: { bedrock: { usage: { cacheWriteInputTokens: 100 } } },
+    },
+  ];
+  const r = t.estimateStepsCost(steps);
+  assert.deepEqual(r.unpriced, []);
+  close(r.steps[0].inputUSD, 5000 * M);
+  close(r.steps[1].inputUSD, 300 * M);
+  close(r.inputUSD, 5300 * M);
+  close(r.cacheReadUSD, 9000 * 0.1 * M);
+
+  // A plain id with the provider option: Anthropic's price, Bedrock's counting.
+  const plain = [{ usage: bedrockStreamV5, response: { modelId: "claude-haiku-4-5" } }];
+  close(t.estimateStepsCost(plain, { provider: "amazon-bedrock" }).steps[0].inputUSD, 5000 * M);
+  close(t.estimateStepsCost(plain).steps[0].inputUSD, 3000 * M);
+
+  const tracker = t.createStepCostTracker({ provider: "bedrock" });
+  tracker.onStepFinish(plain[0]);
+  close(tracker.total().inputUSD, 5000 * M);
+});
+
+test("steps: provider option looks the step's model up in that provider", () => {
+  const catalog2 = createCatalog([
+    { provider: "anthropic", model: "claude-x", limits: { context: 1000 }, pricing: { input: 1, output: 5 } },
+    { provider: "amazon-bedrock", model: "claude-x", limits: { context: 1000 }, pricing: { input: 1.1, output: 5.5 } },
+  ]);
+  const t2 = createTariff(catalog2);
+  const step = { usage: { inputTokens: 1000, outputTokens: 100 }, response: { modelId: "claude-x" } };
+  assert.equal(t2.estimateStepsCost([step]).steps[0].model, "anthropic:claude-x");
+  const r = t2.estimateStepsCost([step], { provider: "bedrock" });
+  assert.equal(r.steps[0].model, "amazon-bedrock:claude-x");
+  close(r.totalUSD, (1100 + 550) * M);
+  // The fallback modelId is looked up in the hint too, for steps with no id.
+  const noId = { usage: { inputTokens: 1000, outputTokens: 100 } };
+  assert.equal(t2.estimateStepsCost([noId], { provider: "bedrock", modelId: "claude-x" }).steps[0].model, "amazon-bedrock:claude-x");
+  // AI SDK 6 and later steps name their own provider, which wins over the option.
+  const own = { ...step, model: { provider: "anthropic.messages", modelId: "claude-x" } };
+  assert.equal(t2.estimateStepsCost([own], { provider: "bedrock" }).steps[0].model, "anthropic:claude-x");
+});
+
+test("raw Bedrock Converse usage keeps its cache counts with a Bedrock model", () => {
+  const raw = { inputTokens: 1000, outputTokens: 100, cacheReadInputTokens: 8000, cacheWriteInputTokens: 500 };
+  const want = (1000 * 1 + 100 * 5 + 8000 * 0.1 + 500 * 1.25) * M;
+  close(t.estimateCost({ modelId: BEDROCK, usage: raw }).totalUSD, want);
+  close(t.estimateCost({ modelId: BEDROCK, usage: raw, provider: "bedrock" }).totalUSD, want);
+  close(t.estimateCost({ modelId: "claude-haiku-4-5", usage: raw, provider: "bedrock" }).totalUSD, want);
+});
+
+test("provider option turns the Bedrock rule off for usage counted the OpenAI way", () => {
+  // inputTokens includes the 2000 reads here (an OpenAI-compatible proxy in front of Bedrock).
+  const proxied = { inputTokens: 5000, outputTokens: 120, cachedInputTokens: 2000 };
+  const t3 = createTariff(
+    createCatalog([
+      { provider: "amazon-bedrock", model: "us.anthropic.claude-haiku-4-5-20251001-v1:0", limits: { context: 200_000 }, pricing: { input: 1, output: 5, cacheRead: 0.1 } },
+      { provider: "openai", model: "gpt-x", limits: { context: 1000 }, pricing: { input: 1, output: 1 } },
+    ]),
+  );
+  close(t3.estimateCost({ modelId: BEDROCK, usage: proxied }).inputUSD, 5000 * M);
+  close(t3.estimateCost({ modelId: BEDROCK, usage: proxied, provider: "openai" }).inputUSD, 3000 * M);
+  // A provider the catalog doesn't know doesn't override the model's.
+  close(t3.estimateCost({ modelId: BEDROCK, usage: proxied, provider: "nope" }).inputUSD, 5000 * M);
+});
+
+test("getTokenCosts takes the provider option", () => {
+  const c = t.getTokenCosts({ modelId: "claude-haiku-4-5", usage: bedrockStreamV5, provider: "amazon-bedrock" });
+  close(c.inputUSD, 5000 * M);
+  close(c.inputTokenUSD, 5000 * M);
+});
+
+test("steps: provider option with AI SDK 4 metadata, AI Gateway and AI SDK 6 steps", () => {
+  // AI SDK 4: promptTokens leaves out the cache, metadata adds it once.
+  const v4 = {
+    usage: { promptTokens: 1200, completionTokens: 80 },
+    response: { modelId: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
+    providerMetadata: { bedrock: { usage: { cacheReadInputTokens: 3000, cacheWriteInputTokens: 500 } } },
+  };
+  const r4 = t.estimateStepsCost([v4], { provider: "bedrock" });
+  close(r4.totalUSD, (1200 * 1 + 80 * 5 + 3000 * 0.1 + 500 * 1.25) * M);
+  // Through AI Gateway the counts are left as the gateway reported them.
+  const gw = {
+    usage: bedrockStreamV5,
+    response: { modelId: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
+    providerMetadata: { gateway: { cost: "0.01" } },
+  };
+  close(t.estimateStepsCost([gw], { provider: "bedrock" }).steps[0].inputUSD, 3000 * M);
+  // AI SDK 6: the usage has its own split; the option changes nothing.
+  const v6 = {
+    usage: {
+      inputTokens: 7000,
+      outputTokens: 120,
+      inputTokenDetails: { noCacheTokens: 5000, cacheReadTokens: 2000 },
+      raw: { inputTokens: 5000, outputTokens: 120, cacheReadInputTokens: 2000 },
+    },
+    model: { provider: "amazon-bedrock", modelId: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
+    response: { modelId: "us.anthropic.claude-haiku-4-5-20251001-v1:0" },
+  };
+  const a = t.estimateStepsCost([v6]);
+  const b = t.estimateStepsCost([v6], { provider: "bedrock" });
+  close(a.inputUSD, 5000 * M);
+  close(b.totalUSD, a.totalUSD);
+});
+
 // ---------- Google and Vertex ----------
 
 const geminiV5 = {

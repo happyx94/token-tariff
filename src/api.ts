@@ -1,6 +1,6 @@
 import { hasProvider, lookupInProvider, lookupModel, listCatalogModels, toCatalog } from "./catalog.js";
 import { costFor, promptTokens, toBuckets } from "./cost.js";
-import { usageWithMetadata } from "./metadata.js";
+import { isBedrockProvider, usageWithMetadata } from "./metadata.js";
 import { gatewayRoute, reportedCost } from "./reported.js";
 import { stepMetadata, stepModelIds, stepNumber, stepsOf, sumSteps } from "./steps.js";
 import type {
@@ -52,6 +52,12 @@ type UsageArgs = ModelArgs & {
    * figures from it go in `reported`, and AI Gateway routing picks the served provider's price.
    */
   providerMetadata?: unknown;
+  /**
+   * Provider that served the call, when `modelId` doesn't say (say "amazon-bedrock" with a plain
+   * "claude-sonnet-4-5"). The model is looked up in that provider first, and the usage is read with
+   * its rules. A model id that resolves to a Bedrock model already counts as Bedrock.
+   */
+  provider?: string;
 };
 type ContextArgs = UsageArgs & { reserveOutput?: number };
 
@@ -178,17 +184,34 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
   };
 
   /** Model to price: the one AI Gateway says served the call, when the catalog has it with prices. */
-  const served = (modelId: string, c: Catalog | undefined, providerMetadata: unknown) => {
-    const m = find(modelId, c);
+  const served = (modelId: string, c: Catalog | undefined, providerMetadata: unknown, provider?: string) => {
+    const m = findIn(modelId, c, provider);
     const route = providerMetadata && c ? gatewayRoute(providerMetadata) : {};
     if (!c || !route.provider || !route.model) return { m };
     const s = lookupInProvider(c, route.provider, route.model);
     return s?.pricing && s.provider !== m?.provider ? { m: s, pricedAs: s.id } : { m };
   };
 
-  const priced = (modelId: string, usage: UsageInput, c: Catalog | undefined, providerMetadata?: unknown) => {
-    const { m, pricedAs } = served(modelId, c, providerMetadata);
-    const res = costFor(m, providerMetadata ? usageWithMetadata(usage, providerMetadata) : usage);
+  /** A model id looked up in `provider` first, then anywhere. */
+  const findIn = (modelId: string, c: Catalog | undefined, provider?: string) =>
+    (c && provider && hasProvider(c, provider) ? lookupInProvider(c, provider, modelId) : undefined) ?? find(modelId, c);
+
+  const priced = (
+    modelId: string,
+    usage: UsageInput,
+    c: Catalog | undefined,
+    providerMetadata?: unknown,
+    provider?: string,
+    lookupIn: string | undefined = provider,
+  ) => {
+    const { m, pricedAs } = served(modelId, c, providerMetadata, lookupIn);
+    // Usage rules follow the provider that served the call: the one given (if known), else the priced model's.
+    const known = provider && ((c && hasProvider(c, provider)) || isBedrockProvider(provider));
+    const servedBy = known ? provider : m?.provider;
+    const res = costFor(
+      m,
+      providerMetadata || servedBy ? usageWithMetadata(usage, providerMetadata, { provider: servedBy }) : usage,
+    );
     if (pricedAs && res.totalUSD !== undefined) res.pricedAs = pricedAs;
     const reported = reportedCost(usage, providerMetadata);
     if (reported) res.reported = reported;
@@ -197,17 +220,27 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
 
   const estimateCost = ((a: UsageArgs | string, usage?: UsageInput, catalog?: CatalogLike) => {
     if (typeof a === "string") return priced(a, usage, pick(catalog)).res;
-    return priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata).res;
+    return priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata, a.provider).res;
   }) as Tariff["estimateCost"];
 
+  /** The provider a step names itself (AI SDK 6 and later). AI Gateway names the upstream one in the id instead. */
+  const ownProvider = (step: StepLike): string | undefined => {
+    const p = stepModelIds(step).provider;
+    return p && !/^gateway(\.|$)/i.test(p) ? p : undefined;
+  };
+
   /** Model to price a step with: the first that has prices, else the first that was found. */
-  const stepModel = (step: StepLike, c: Catalog | undefined, fallback?: string) => {
+  const stepModel = (step: StepLike, c: Catalog | undefined, fallback?: string, hint?: string) => {
     if (!c) return undefined;
     const ids = stepModelIds(step);
     const { responseModelId: rm, requestModelId: mm } = ids;
-    // AI Gateway names the upstream model in the id itself ("anthropic/claude-sonnet-4").
-    const provider = ids.provider && !/^gateway(\.|$)/i.test(ids.provider) ? ids.provider : undefined;
+    const provider = ownProvider(step);
     const tries: Array<() => ModelInfo | undefined> = [];
+    // AI SDK 4 and 5: the `provider` option says where the step ran, so look there first.
+    if (!provider && hint && hasProvider(c, hint)) {
+      if (rm) tries.push(() => lookupInProvider(c, hint, rm));
+      if (mm) tries.push(() => lookupInProvider(c, hint, mm));
+    }
     if (provider && hasProvider(c, provider)) {
       // AI SDK 6 and later: stay inside the step's provider, even for ids like "openai/gpt-oss-120b".
       if (rm) tries.push(() => lookupInProvider(c, provider, rm));
@@ -220,7 +253,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
       if (fb) tries.push(() => lookupInProvider(c, fb.provider, rm));
       else tries.push(() => find(rm, c));
     }
-    if (fallback) tries.push(() => find(fallback, c));
+    if (fallback) tries.push(() => findIn(fallback, c, provider ? undefined : hint));
     let first: ModelInfo | undefined;
     for (const t of tries) {
       const m = t();
@@ -236,11 +269,13 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     return Object.values(usage as Record<string, unknown>).some((v) => typeof v === "number" && !Number.isFinite(v));
   };
 
-  const priceStep = (step: StepLike, index: number, c: Catalog | undefined, fallback?: string): StepCost => {
-    const m = stepModel(step, c, fallback);
+  const priceStep = (step: StepLike, index: number, c: Catalog | undefined, opts?: StepsCostOptions): StepCost => {
+    const m = stepModel(step, c, opts?.modelId, opts?.provider);
     const usage = (step as { usage?: UsageInput } | null)?.usage;
-    // With no model found, gateway routing can still name one the catalog has.
-    const { m: used, res } = priced(m?.id ?? "", usage, c, stepMetadata(step));
+    // With no model found, gateway routing can still name one the catalog has. The model is already
+    // resolved, so the provider only sets the usage rules here (else the priced model's provider does).
+    const servedBy = ownProvider(step) ?? opts?.provider;
+    const { m: used, res } = priced(m?.id ?? "", usage, c, stepMetadata(step), servedBy, "");
     const model = m?.id ?? used?.id;
     const out: StepCost = { step: stepNumber(step, index), ...(model ? { model } : {}), ...res };
     if (badUsage(usage)) {
@@ -253,7 +288,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
 
   const estimateStepsCost: Tariff["estimateStepsCost"] = (input, opts) => {
     const c = pick(undefined, opts);
-    return sumSteps(stepsOf(input).map((s, i) => priceStep(s, i, c, opts?.modelId)));
+    return sumSteps(stepsOf(input).map((s, i) => priceStep(s, i, c, opts)));
   };
 
   const createStepCostTracker: Tariff["createStepCostTracker"] = (opts) => {
@@ -265,7 +300,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
         c = pick(undefined, opts);
         resolved = true;
       }
-      const cost = priceStep(step, steps.length, c, opts?.modelId);
+      const cost = priceStep(step, steps.length, c, opts);
       steps.push(cost);
       return cost;
     };
@@ -325,7 +360,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     const r =
       typeof a === "string"
         ? priced(a, usage, pick(catalog))
-        : priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata);
+        : priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata, a.provider);
     return { context: contextOf(r.m), costUSD: withAliases(r.res) };
   }) as Tariff["getUsage"];
 

@@ -2,6 +2,12 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.8.0
+
+- Fix: a Bedrock `streamText` step on AI SDK 5 with no cache writes carries no `providerMetadata.bedrock`, so its cache reads were taken out of `inputTokens`, which Bedrock already leaves them out of. The input came out low. Usage is now read with Bedrock's rules whenever the priced model is a Bedrock model, metadata or not. This also applies to AI SDK 5 shaped usage you build yourself for a Bedrock model id, including ids like `openai.gpt-oss-120b-1:0` that only Bedrock serves. If your `inputTokens` already includes the cache reads (an OpenAI-compatible proxy in front of Bedrock, for example), pass the provider that counted them, e.g. `provider: "openai"`.
+- New `provider` option on `estimateCost`, `getUsage`, `getTokenCosts`, `estimateStepsCost` and `createStepCostTracker`, for the provider that served the call when the model id doesn't say (AI SDK 4 and 5 steps never do). The model is looked up in that provider first, then anywhere, and the usage is read with its rules. A step's own provider (AI SDK 6 and later) wins over it.
+- `usageWithMetadata(usage, providerMetadata, { provider })` takes the same hint.
+
 ## 0.7.0
 
 - Amazon Bedrock on AI SDK 4 and 5: cache writes are read from `providerMetadata.bedrock`, and reads too on 4. On 5, Bedrock's `inputTokens` already leaves out cache reads, so they are no longer taken out of it a second time.

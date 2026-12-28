@@ -27,4 +27,14 @@ async function streamed(): Promise<StepsCost> {
 // @ts-expect-error streamText steps are a promise; pass `await result.steps`.
 estimateStepsCost(stream);
 
-export { whole, list, one, single, onStep, onStreamStep, streamed };
+// Bedrock streams on AI SDK 5 can arrive without metadata; the provider option says who served them.
+const hinted: StepsCost = estimateStepsCost(result, { provider: "amazon-bedrock" });
+const hintedTracker = createStepCostTracker({ provider: "amazon-bedrock", modelId: "claude-haiku-4-5" });
+const onHinted: Parameters<typeof streamText>[0]["onStepFinish"] = hintedTracker.onStepFinish;
+const hintedOne: number | undefined = estimateCost({
+  modelId: "claude-haiku-4-5",
+  provider: "amazon-bedrock",
+  usage: result.steps[0].usage,
+}).totalUSD;
+
+export { whole, list, one, single, onStep, onStreamStep, streamed, hinted, onHinted, hintedOne };
