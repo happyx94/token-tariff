@@ -46,7 +46,15 @@ export const stepNumber = (step: StepLike, index: number): number => {
   return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : index;
 };
 
-const BUCKETS = ["inputUSD", "outputUSD", "reasoningUSD", "cacheReadUSD", "cacheWriteUSD"] as const;
+const BUCKETS = [
+  "inputUSD",
+  "outputUSD",
+  "reasoningUSD",
+  "cacheReadUSD",
+  "cacheWriteUSD",
+  "inputAudioUSD",
+  "outputAudioUSD",
+] as const;
 
 /** Add up priced steps. Totals are left out when any step has no computed cost. */
 export function sumSteps(steps: StepCost[]): StepsCost {

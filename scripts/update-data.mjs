@@ -41,7 +41,7 @@ const BIG_PRICE_CHANGE = 0.5; // relative
 const MAX_BIG_PRICE_CHANGES = 25;
 const MAX_BIG_PRICE_CHANGE_RATIO = 0.05;
 
-const PRICE_KEYS = ["input", "output", "cache_read", "cache_write", "reasoning"];
+const PRICE_KEYS = ["input", "output", "cache_read", "cache_write", "reasoning", "input_audio", "output_audio"];
 const LIMIT_KEYS = ["context", "input", "output"];
 
 // More v2-only additions than this means v2 changed shape or we read it wrong.
@@ -368,7 +368,7 @@ export function checkChange(prev, next) {
     const after = b.get(key);
     if (!after?.cost || !before.cost) continue;
     common++;
-    for (const k of ["input", "output"]) {
+    for (const k of ["input", "output", "input_audio", "output_audio"]) {
       const x = before.cost[k];
       const y = after.cost[k];
       if (!isNum(x) || x === 0) continue;

@@ -86,12 +86,15 @@ export function usageWithMetadata(
   // cached and what was thinking. Also read through AI Gateway, since it is the provider's own record.
   const gemini = google ? obj(google.usageMetadata) : undefined;
   if (gemini && num(gemini.promptTokenCount) !== undefined) {
-    // Only the counts: the modality arrays next to them are not token buckets. outputTokens is
+    // The counts, plus the modality arrays that say how much of them was audio. outputTokens is
     // candidatesTokenCount on AI SDK 5, so it fills in a missing one.
-    const counts: Record<string, number> = { candidatesTokenCount: num(gemini.candidatesTokenCount) ?? out };
+    const counts: Record<string, unknown> = { candidatesTokenCount: num(gemini.candidatesTokenCount) ?? out };
     for (const k of ["promptTokenCount", "thoughtsTokenCount", "cachedContentTokenCount", "toolUsePromptTokenCount"]) {
       const n = num(gemini[k]);
       if (n !== undefined) counts[k] = n;
+    }
+    for (const k of ["promptTokensDetails", "cacheTokensDetails", "candidatesTokensDetails", "toolUsePromptTokensDetails"]) {
+      if (Array.isArray(gemini[k])) counts[k] = gemini[k];
     }
     return counts;
   }

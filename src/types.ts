@@ -9,6 +9,8 @@ export interface PriceTier {
   cacheWrite1h?: number;
   cacheWrite12h?: number;
   reasoning?: number;
+  inputAudio?: number;
+  outputAudio?: number;
 }
 
 /** Prices are USD per 1M tokens. */
@@ -24,6 +26,10 @@ export interface Pricing {
   cacheWrite12h?: number;
   /** Only set when the provider lists a separate reasoning price. */
   reasoning?: number;
+  /** Uncached audio input. Only set when listed; audio input uses `input` otherwise. */
+  inputAudio?: number;
+  /** Audio output. Only set when listed; audio output uses `output` otherwise. */
+  outputAudio?: number;
   tiers?: PriceTier[];
 }
 
@@ -65,12 +71,16 @@ export interface ModelsDevModel {
     cache_read?: number;
     cache_write?: number;
     reasoning?: number;
+    input_audio?: number;
+    output_audio?: number;
     tiers?: Array<{
       input?: number;
       output?: number;
       cache_read?: number;
       cache_write?: number;
       reasoning?: number;
+      input_audio?: number;
+      output_audio?: number;
       tier?: { type?: string; size?: number };
     }>;
     context_over_200k?: {
@@ -116,13 +126,17 @@ export interface TokenBuckets {
   cacheWrite1h?: number;
   /** Part of `cacheWrite` written to OpenAI's 12h cache. Only set when non-zero. */
   cacheWrite12h?: number;
+  /** Part of `input` that was audio. Only set when non-zero. */
+  inputAudio?: number;
+  /** Part of `output` that was audio. Only set when non-zero. */
+  outputAudio?: number;
 }
 
 /**
  * Usage accepted by the cost and context helpers. Supported shapes:
  * - explicit buckets: `{ input, output, cacheReads, cacheWrites, reasoningTokens }` (tokenlens style, additive)
  * - AI SDK `LanguageModelUsage` (v5 and later)
- * - raw OpenAI (chat and responses), OpenRouter, Anthropic, Bedrock and Gemini usage objects
+ * - raw OpenAI (chat, responses, Realtime and token-billed transcription), OpenRouter, Anthropic, Bedrock and Gemini usage objects
  * - AI SDK 4 `{ promptTokens, completionTokens }` and OpenRouter's `providerMetadata.openrouter.usage`
  */
 export type UsageInput = object | null | undefined;
@@ -153,6 +167,10 @@ export interface CostBreakdown {
   reasoningUSD?: number;
   cacheReadUSD?: number;
   cacheWriteUSD?: number;
+  /** Part of `inputUSD` for audio input. Only set when the usage has audio input tokens. */
+  inputAudioUSD?: number;
+  /** Part of `outputUSD` for audio output. Only set when the usage has audio output tokens. */
+  outputAudioUSD?: number;
   /** token-tariff's own total from list prices. */
   totalUSD?: number;
   /** The gateway's own figure, when the usage or provider metadata carries one. Never mixed into `totalUSD`. */
@@ -240,6 +258,10 @@ export interface StepsCost {
   reasoningUSD?: number;
   cacheReadUSD?: number;
   cacheWriteUSD?: number;
+  /** Part of `inputUSD` for audio input, summed over the steps that had any. */
+  inputAudioUSD?: number;
+  /** Part of `outputUSD` for audio output, summed over the steps that had any. */
+  outputAudioUSD?: number;
   totalUSD?: number;
   steps: StepCost[];
   /** `step` numbers that couldn't be priced (unknown model or no prices). */

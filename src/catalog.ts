@@ -90,6 +90,8 @@ function pricingFromModelsDev(cost: ModelsDevModel["cost"]): Pricing | undefined
   if (isNum(cost.cache_read)) p.cacheRead = cost.cache_read;
   if (isNum(cost.cache_write)) p.cacheWrite = cost.cache_write;
   if (isNum(cost.reasoning)) p.reasoning = cost.reasoning;
+  if (isNum(cost.input_audio)) p.inputAudio = cost.input_audio;
+  if (isNum(cost.output_audio)) p.outputAudio = cost.output_audio;
   const tiers: PriceTier[] = [];
   if (Array.isArray(cost.tiers)) {
     for (const t of cost.tiers) {
@@ -100,6 +102,8 @@ function pricingFromModelsDev(cost: ModelsDevModel["cost"]): Pricing | undefined
       if (isNum(t.cache_read)) tier.cacheRead = t.cache_read;
       if (isNum(t.cache_write)) tier.cacheWrite = t.cache_write;
       if (isNum(t.reasoning)) tier.reasoning = t.reasoning;
+      if (isNum(t.input_audio)) tier.inputAudio = t.input_audio;
+      if (isNum(t.output_audio)) tier.outputAudio = t.output_audio;
       tiers.push(tier);
     }
   } else if (cost.context_over_200k && typeof cost.context_over_200k === "object") {

@@ -110,3 +110,14 @@ void unpriced;
 void repTotal;
 void onStep;
 void sl;
+
+// Audio prices and buckets.
+const audioCost: CostBreakdown = estimateCost({ modelId, usage: { input: 10, inputAudio: 4, output: 2, outputAudio: 1 } });
+const audioIn: number | undefined = audioCost.inputAudioUSD;
+const audioOut: number | undefined = audioCost.outputAudioUSD;
+const audioPrice: number | undefined = getModel(modelId)?.pricing?.inputAudio;
+const audioTierPrice: number | undefined = getModel(modelId)?.pricing?.tiers?.[0]?.outputAudio;
+void audioIn;
+void audioOut;
+void audioPrice;
+void audioTierPrice;

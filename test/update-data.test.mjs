@@ -255,3 +255,26 @@ test("previousExtras drops models that became restricted", () => {
   const prev = { v2_only: ["openai:gpt-7-cyber", "openai:chat-latest"], providers: { openai: { "gpt-7-cyber": { cost: { input: 1 } }, "chat-latest": { cost: { input: 5 } } } } };
   assert.deepEqual(Object.keys(previousExtras(prev)), ["openai:chat-latest"]);
 });
+
+test("cleanModel keeps audio prices, top level and in tiers", () => {
+  const problems = [];
+  const m = cleanModel(
+    "live",
+    {
+      cost: {
+        input: 1,
+        output: 2,
+        input_audio: 3,
+        output_audio: 4,
+        tiers: [{ input: 2, input_audio: 6, tier: { type: "context", size: 200000 } }],
+      },
+    },
+    "p:live",
+    problems,
+  );
+  assert.deepEqual(problems, []);
+  assert.equal(m.cost.input_audio, 3);
+  assert.equal(m.cost.output_audio, 4);
+  assert.equal(m.cost.tiers[0].input_audio, 6);
+  assert.equal(cleanModel("x", { cost: { input: 1, input_audio: -1 } }, "p:x", problems), null);
+});

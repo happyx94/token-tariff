@@ -42,6 +42,10 @@ export interface TokenBreakdown {
   /** Part of `cacheWrites` written to OpenAI's 12h cache. Only set when non-zero. */
   cacheWrites12h?: number;
   reasoningTokens: number;
+  /** Part of `input` that was audio. Only set when non-zero. */
+  inputAudio?: number;
+  /** Part of `output` that was audio. Only set when non-zero. */
+  outputAudio?: number;
 }
 
 type ModelArgs = { modelId: string } & CatalogOptions;
@@ -149,6 +153,8 @@ export function breakdownTokens(usage: UsageInput): TokenBreakdown {
     ...(b.cacheWrite1h ? { cacheWrites1h: b.cacheWrite1h } : {}),
     ...(b.cacheWrite12h ? { cacheWrites12h: b.cacheWrite12h } : {}),
     reasoningTokens: b.reasoning,
+    ...(b.inputAudio ? { inputAudio: b.inputAudio } : {}),
+    ...(b.outputAudio ? { outputAudio: b.outputAudio } : {}),
   };
 }
 

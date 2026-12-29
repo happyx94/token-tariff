@@ -13,7 +13,16 @@ function row(m) {
   const c = m.cost ?? {};
   const l = m.limit ?? {};
   const tiers = (c.tiers ?? []).map((t) =>
-    trim([t.size, v(t.input), v(t.output), v(t.cache_read), v(t.cache_write), v(t.reasoning)]),
+    trim([
+      t.size,
+      v(t.input),
+      v(t.output),
+      v(t.cache_read),
+      v(t.cache_write),
+      v(t.reasoning),
+      v(t.input_audio),
+      v(t.output_audio),
+    ]),
   );
   return trim([
     m.name ?? null,
@@ -27,6 +36,8 @@ function row(m) {
     v(c.reasoning),
     tiers.length ? tiers : null,
     m.status ?? null,
+    v(c.input_audio),
+    v(c.output_audio),
   ]);
 }
 

@@ -2,6 +2,13 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.9.0
+
+- Audio pricing. models.dev's `input_audio` and `output_audio` prices are now in the bundled data and in `fromModelsDev` catalogs as `pricing.inputAudio` / `pricing.outputAudio` (tiers too). Audio tokens were priced as text before, which came out low on models where audio costs more, such as Gemini 2.5 Flash-Lite (audio input 0.30 vs 0.10 per 1M) and gpt-realtime-2 on AI Gateway (audio input 32 vs 4).
+- The audio count is read from Gemini usage (modality details, also on the Live API and from AI SDK 5 Google metadata), OpenAI chat and OpenRouter `audio_tokens`, and AI SDK 6+ `usage.raw`. New `inputAudioUSD` / `outputAudioUSD` in the cost result and in `estimateStepsCost` totals, and `inputAudio` / `outputAudio` in `breakdownTokens()` and explicit buckets. They are parts of the input and output figures, not extra.
+- Fix: OpenAI Realtime usage (`input_token_details`) was read as Anthropic usage, so cached tokens were billed at the full input price instead of the cache price. Token-billed transcription usage (gpt-4o-transcribe) gets its audio split the same way.
+- Fix: Gemini Live API usage names its output `responseTokenCount`, which was ignored, so the output came out as zero.
+
 ## 0.8.0
 
 - Fix: a Bedrock `streamText` step on AI SDK 5 with no cache writes carries no `providerMetadata.bedrock`, so its cache reads were taken out of `inputTokens`, which Bedrock already leaves them out of. The input came out low. Usage is now read with Bedrock's rules whenever the priced model is a Bedrock model, metadata or not. This also applies to AI SDK 5 shaped usage you build yourself for a Bedrock model id, including ids like `openai.gpt-oss-120b-1:0` that only Bedrock serves. If your `inputTokens` already includes the cache reads (an OpenAI-compatible proxy in front of Bedrock, for example), pass the provider that counted them, e.g. `provider: "openai"`.

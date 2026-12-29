@@ -70,6 +70,7 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
       const r = bucketsOf(u.raw, false);
       setLong(b, "cacheWrite1h", r.cacheWrite1h ?? 0);
       setLong(b, "cacheWrite12h", r.cacheWrite12h ?? 0);
+      setAudio(b, r.inputAudio ?? 0, r.outputAudio ?? 0);
     }
     return b;
   }
@@ -90,6 +91,10 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
     b.input = Math.max(0, prompt - b.cacheRead - b.cacheWrite);
     b.reasoning = num(cd.reasoning_tokens) ?? 0;
     b.output = Math.max(0, (num(u.completion_tokens) ?? 0) - b.reasoning);
+    // gpt-audio and other audio models: audio_tokens are part of prompt_tokens and completion_tokens.
+    // Chat usage doesn't say whether cached tokens were audio, so the audio is taken as uncached
+    // (capped at the uncached input). That can overstate the cost when audio was cached.
+    setAudio(b, num(pd.audio_tokens) ?? 0, num(cd.audio_tokens) ?? 0);
     return b;
   }
 
@@ -103,6 +108,21 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
     b.input = Math.max(0, (num(u.promptTokens) ?? 0) - b.cacheRead - b.cacheWrite);
     b.reasoning = num(cd.reasoningTokens) ?? 0;
     b.output = Math.max(0, (num(u.completionTokens) ?? 0) - b.reasoning);
+    setAudio(b, num(pd.audioTokens) ?? 0, num(cd.audioTokens) ?? 0);
+    return b;
+  }
+
+  // OpenAI Realtime (response.done) and token-billed transcription (gpt-4o-transcribe):
+  // input_tokens includes cached, text and audio tokens; output_tokens includes audio.
+  if (has(u, "input_token_details", "output_token_details")) {
+    const inD = obj(u.input_token_details);
+    const outD = obj(u.output_token_details);
+    const cachedD = obj(inD.cached_tokens_details);
+    b.cacheRead = num(inD.cached_tokens) ?? 0;
+    b.input = Math.max(0, (num(u.input_tokens) ?? 0) - b.cacheRead);
+    b.output = num(u.output_tokens) ?? 0;
+    const audioIn = Math.max(0, (num(inD.audio_tokens) ?? 0) - (num(cachedD.audio_tokens) ?? 0));
+    setAudio(b, audioIn, num(outD.audio_tokens) ?? 0);
     return b;
   }
 
@@ -140,13 +160,19 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
   }
 
   // Gemini: promptTokenCount includes cached content; tool-use prompt tokens and thoughts
-  // are reported apart and billed as input and output.
-  if (has(u, "promptTokenCount", "candidatesTokenCount")) {
+  // are reported apart and billed as input and output. The Live API names the output
+  // responseTokenCount. The *TokensDetails arrays split each count by modality.
+  if (has(u, "promptTokenCount", "candidatesTokenCount", "responseTokenCount")) {
     b.cacheRead = num(u.cachedContentTokenCount) ?? 0;
     b.input =
       Math.max(0, (num(u.promptTokenCount) ?? 0) - b.cacheRead) + (num(u.toolUsePromptTokenCount) ?? 0);
-    b.output = num(u.candidatesTokenCount) ?? 0;
+    b.output = num(u.candidatesTokenCount) ?? num(u.responseTokenCount) ?? 0;
     b.reasoning = num(u.thoughtsTokenCount) ?? 0;
+    const audioIn =
+      Math.max(0, modality(u.promptTokensDetails, "AUDIO") - modality(u.cacheTokensDetails, "AUDIO")) +
+      modality(u.toolUsePromptTokensDetails, "AUDIO");
+    const audioOut = modality(u.candidatesTokensDetails ?? u.responseTokensDetails, "AUDIO");
+    setAudio(b, audioIn, audioOut);
     return b;
   }
 
@@ -161,7 +187,34 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
   b.cacheWrite = Math.max(b.cacheWrite, w1h + w12h);
   setLong(b, "cacheWrite1h", w1h);
   setLong(b, "cacheWrite12h", w12h);
+  setAudio(b, num(u.inputAudio) ?? 0, num(u.outputAudio) ?? 0);
   return b;
+}
+
+/** The larger of two prices, ignoring a missing one. */
+function maxOf(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Math.max(a, b);
+}
+
+/** Gemini modality token count, e.g. `modality(usage.promptTokensDetails, "AUDIO")`. */
+function modality(details: unknown, name: string): number {
+  let n = 0;
+  if (!Array.isArray(details)) return n;
+  for (const d of details) {
+    const o = obj(d);
+    if (typeof o.modality === "string" && o.modality.toUpperCase() === name) n += num(o.tokenCount) ?? 0;
+  }
+  return n;
+}
+
+/** Audio is a part of input and output; only set when there is any. */
+function setAudio(b: TokenBuckets, audioIn: number, audioOut: number) {
+  const i = Math.min(audioIn, b.input);
+  const o = Math.min(audioOut, b.output);
+  if (i > 0) b.inputAudio = i;
+  if (o > 0) b.outputAudio = o;
 }
 
 /** Long-lived writes are a part of cacheWrite; only set when there are any. */
@@ -216,6 +269,7 @@ const PER_TOKEN = 1 / 1_000_000;
  * Anthropic 1h cache writes cost 2x the input price and OpenAI 12h writes 2.5x,
  * unless `cacheWrite1h` / `cacheWrite12h` prices are set.
  * Long-context tiers apply to the whole request once prompt tokens pass the threshold.
+ * Audio input and output use the model's audio prices when it lists them, else the text prices.
  */
 export function costFor(model: ModelInfo | undefined, usage: UsageInput): CostBreakdown {
   const p = model?.pricing;
@@ -232,13 +286,27 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput): CostBr
   // Models before GPT-5.6 list no write price and have no write charge.
   const listsWrite = (t?.cacheWrite ?? p.cacheWrite) !== undefined;
   const cacheWrite12h = t?.cacheWrite12h ?? p.cacheWrite12h ?? (listsWrite ? times(input, 2.5) : input);
+  // A tier that raises the text price but lists no audio price never prices audio below text.
+  const inputAudio = t ? (t.inputAudio ?? maxOf(p.inputAudio, t.input) ?? input) : (p.inputAudio ?? input);
+  const outputAudio = t ? (t.outputAudio ?? maxOf(p.outputAudio, t.output) ?? output) : (p.outputAudio ?? output);
 
   const part = (tokens: number, rate: number | undefined) =>
     rate === undefined ? undefined : tokens * rate * PER_TOKEN;
+  const audioIn = b.inputAudio ?? 0;
+  const audioOut = b.outputAudio ?? 0;
+  const inputAudioUSD = audioIn > 0 ? part(audioIn, inputAudio) : undefined;
+  const outputAudioUSD = audioOut > 0 ? part(audioOut, outputAudio) : undefined;
+  // Audio is part of input and output: the rest is billed at the text price.
+  const mixed = (tokens: number, audio: number, rate: number | undefined, audioUSD: number | undefined) => {
+    if (audio === 0) return part(tokens, rate);
+    const text = tokens - audio;
+    if (audioUSD === undefined || (text > 0 && rate === undefined)) return undefined;
+    return audioUSD + (text > 0 ? (part(text, rate) as number) : 0);
+  };
 
   const res: CostBreakdown = {
-    inputUSD: part(b.input, input),
-    outputUSD: part(b.output, output),
+    inputUSD: mixed(b.input, audioIn, input, inputAudioUSD),
+    outputUSD: mixed(b.output, audioOut, output, outputAudioUSD),
     reasoningUSD: part(b.reasoning, reasoning),
     cacheReadUSD: part(b.cacheRead, cacheRead),
     cacheWriteUSD: writeCost(b, cacheWrite, cacheWrite1h, cacheWrite12h),
@@ -247,5 +315,7 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput): CostBr
     (v): v is number => v !== undefined,
   );
   res.totalUSD = parts.length ? parts.reduce((a, c) => a + c, 0) : undefined;
+  if (inputAudioUSD !== undefined && res.inputUSD !== undefined) res.inputAudioUSD = inputAudioUSD;
+  if (outputAudioUSD !== undefined && res.outputUSD !== undefined) res.outputAudioUSD = outputAudioUSD;
   return res;
 }

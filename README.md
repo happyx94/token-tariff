@@ -26,7 +26,7 @@ estimateCost({ modelId: "openai:gpt-4o", usage: result.usage });
 
 For AI SDK calls that can take more than one step (tools, `stopWhen`, agents), use `estimateStepsCost(result)` below. On AI SDK 5 and 6, `result.usage` is only the last step.
 
-`usage` can be an AI SDK `LanguageModelUsage` object, a raw OpenAI (chat or responses), OpenRouter, Anthropic or Gemini usage object, or explicit buckets:
+`usage` can be an AI SDK `LanguageModelUsage` object, a raw OpenAI (chat, responses or Realtime), OpenRouter, Anthropic or Gemini usage object, or explicit buckets:
 
 ```ts
 estimateCost({
@@ -50,6 +50,22 @@ With explicit buckets, pass `cacheWrites1h` or `cacheWrites12h` as the part of `
 AI SDK usage only gives a total for cache writes. On AI SDK 6 and later, `result.usage.raw` carries the provider's own usage, and the lifetime split is read from there (Anthropic, OpenAI responses, Bedrock). Summed usage from a multi-step call drops `raw`, so use `estimateStepsCost` if you use 1h or 12h caching.
 
 `breakdownTokens()` returns `cacheWrites1h` / `cacheWrites12h` when there are any, and its output can be passed back in as explicit buckets.
+
+### Audio tokens
+
+Audio input and output are priced at the model's audio rates when models.dev lists them (`pricing.inputAudio`, `pricing.outputAudio`), and at the text rates otherwise. Audio often costs more than text: on Gemini 2.5 Flash-Lite audio input is 3x the text price, and on gpt-realtime-2 on AI Gateway it is 8x.
+
+The audio count is read from:
+
+| Usage | Audio fields |
+| --- | --- |
+| Gemini (also the Live API) | `promptTokensDetails`, `toolUsePromptTokensDetails`, `candidatesTokensDetails` / `responseTokensDetails` with `modality: "AUDIO"`, minus cached audio in `cacheTokensDetails` |
+| OpenAI chat, OpenRouter | `prompt_tokens_details.audio_tokens`, `completion_tokens_details.audio_tokens` |
+| OpenAI Realtime `response.done`, token-billed transcription | `input_token_details.audio_tokens` minus `cached_tokens_details.audio_tokens`, `output_token_details.audio_tokens` |
+| AI SDK 6 and later | the above, from `usage.raw` |
+| AI SDK 5 with Google | `providerMetadata.google.usageMetadata` |
+
+`inputUSD` and `outputUSD` include the audio, and `inputAudioUSD` / `outputAudioUSD` say how much of them it was. `breakdownTokens()` returns `inputAudio` / `outputAudio` as the audio part of `input` / `output`, and explicit buckets take the same two fields. Cached audio is priced like other cache reads. OpenAI chat usage doesn't say whether cached tokens were audio, so the audio is taken as uncached (capped at the uncached input), which can overstate the cost when audio was cached.
 
 Prices are USD per 1M tokens. Unknown models, or models without prices, return `{}` (so `totalUSD` is `undefined`), plus `reported` if the gateway sent a cost.
 
@@ -204,16 +220,16 @@ Differences:
 
 ## What's covered
 
-Bundled providers: OpenAI, Anthropic, Google (AI Studio and Vertex, incl. Claude on Vertex), Amazon Bedrock, Azure, xAI, Mistral, DeepSeek, Groq, Cerebras, Together AI, Fireworks, DeepInfra, Perplexity, Cohere, Moonshot, Alibaba, Z.ai, MiniMax, Meta, Inception, NVIDIA, Hugging Face, Baseten, Vercel AI Gateway and OpenRouter. Text and embedding models only.
+Bundled providers: OpenAI, Anthropic, Google (AI Studio and Vertex, incl. Claude on Vertex), Amazon Bedrock, Azure, xAI, Mistral, DeepSeek, Groq, Cerebras, Together AI, Fireworks, DeepInfra, Perplexity, Cohere, Moonshot, Alibaba, Z.ai, MiniMax, Meta, Inception, NVIDIA, Hugging Face, Baseten, Vercel AI Gateway and OpenRouter. Covers models that output text (including audio models such as Gemini Live and gpt-realtime-2) and embedding models.
 
-Most data comes from the models.dev v1 API (`api.json`). Text models that models.dev only publishes in its experimental v2 API, such as `openai:chat-latest`, `openai:gpt-5-search-api` and some Alibaba and Z.ai models, are added from v2 with their text token prices. Models that also bill audio, video or images are skipped, and so are allowlist-only models (OpenAI's cyber models), as models.dev's own rules ask. `fetchModels()` returns the v1 catalog, so it doesn't have these.
+Most data comes from the models.dev v1 API (`api.json`). Text models that models.dev only publishes in its experimental v2 API, such as `openai:chat-latest`, `openai:gpt-5-search-api` and some Alibaba and Z.ai models, are added from v2 with their text token prices. From v2, models that also bill audio, video or images are skipped, and so are allowlist-only models (OpenAI's cyber models), as models.dev's own rules ask. `fetchModels()` returns the v1 catalog, so it doesn't have these.
 
-About 31 KB gzipped for the main entry, most of it data. `token-tariff/core` is about 5 KB.
+About 38 KB gzipped for the main entry, most of it data. `token-tariff/core` is about 10 KB.
 
 Not covered:
 
 - Token counting. Use your provider's usage numbers or a tokenizer.
-- Batch, flex and priority tiers, regional pricing, per-request or tool fees, image/audio pricing.
+- Batch, flex and priority tiers, regional pricing, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
 - Prices are list prices from models.dev. They can lag a provider's page by a day or more.
 
 ## Data updates
