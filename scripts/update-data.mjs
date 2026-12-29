@@ -41,6 +41,11 @@ const BIG_PRICE_CHANGE = 0.5; // relative
 const MAX_BIG_PRICE_CHANGES = 25;
 const MAX_BIG_PRICE_CHANGE_RATIO = 0.05;
 
+// models.dev's experimental per-model modes (OpenAI priority/flex, Anthropic fast, ...).
+const MODE_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+const MAX_MODE_DROP_RATIO = 0.5;
+const MIN_MODES_FOR_CHECK = 20;
+
 const PRICE_KEYS = ["input", "output", "cache_read", "cache_write", "reasoning", "input_audio", "output_audio"];
 const LIMIT_KEYS = ["context", "input", "output"];
 
@@ -74,8 +79,49 @@ function cleanPrices(src, where, problems) {
   return out;
 }
 
+/** `service_tier` from a mode's request body (Bedrock nests it in additionalModelRequestFields). */
+function serviceTierOf(body) {
+  if (!body || typeof body !== "object") return undefined;
+  const v = body.service_tier ?? body.additionalModelRequestFields?.service_tier;
+  return typeof v === "string" && v.trim() ? v.trim().toLowerCase() : undefined;
+}
+
+/**
+ * Normalize `experimental.modes`. A bad mode is left out (noted in `notes`) without dropping
+ * the model, since modes are an extra. Returns undefined when there are none.
+ */
+export function cleanModes(raw, where, notes = []) {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    notes.push(`${where}.modes not an object`);
+    return undefined;
+  }
+  const out = {};
+  for (const [key, md] of Object.entries(raw)) {
+    const name = key.toLowerCase();
+    if (!MODE_NAME.test(name) || !md || typeof md !== "object" || out[name]) {
+      notes.push(`${where}.modes.${key}`);
+      continue;
+    }
+    const mode = {};
+    const tier = serviceTierOf(md.provider?.body);
+    if (tier) mode.service_tier = tier;
+    if (md.cost !== undefined) {
+      const bad = [];
+      const cost = md.cost && typeof md.cost === "object" ? cleanPrices(md.cost, `${where}.modes.${name}.cost`, bad) : null;
+      if (!cost) {
+        notes.push(bad[0] ?? `${where}.modes.${name}.cost not an object`);
+        continue;
+      }
+      if (isNum(cost.input) || isNum(cost.output)) mode.cost = cost;
+    }
+    out[name] = mode;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Normalize one models.dev model. Returns null for entries we skip, throws-free. */
-export function cleanModel(id, m, where, problems) {
+export function cleanModel(id, m, where, problems, notes = []) {
   if (!m || typeof m !== "object") {
     problems.push(`${where}: not an object`);
     return null;
@@ -132,6 +178,8 @@ export function cleanModel(id, m, where, problems) {
   }
   if (typeof m.status === "string" && m.status) out.status = m.status;
   if (!out.limit && !out.cost) return null;
+  const modes = cleanModes(m.experimental?.modes, where, notes);
+  if (modes) out.modes = modes;
   return out;
 }
 
@@ -139,6 +187,7 @@ export function buildCatalog(upstream) {
   if (!upstream || typeof upstream !== "object" || Array.isArray(upstream))
     throw new DataError("upstream is not a JSON object");
   const problems = [];
+  const notes = [];
   let seen = 0;
   const providers = {};
   for (const p of PROVIDERS) {
@@ -152,7 +201,7 @@ export function buildCatalog(upstream) {
     for (const [rawId, m] of Object.entries(prov.models)) {
       seen++;
       const id = rawId.toLowerCase();
-      const clean = cleanModel(id, m, `${p}:${id}`, problems);
+      const clean = cleanModel(id, m, `${p}:${id}`, problems, notes);
       if (clean) models[id] = clean;
     }
     if (REQUIRED.includes(p) && Object.keys(models).length === 0)
@@ -164,6 +213,7 @@ export function buildCatalog(upstream) {
     if (problems.length / Math.max(1, seen) > MAX_INVALID_RATIO)
       throw new DataError(`too many invalid entries (${problems.length} of ${seen})`);
   }
+  if (notes.length) console.warn(`warn: ${notes.length} invalid modes skipped:\n  ${notes.slice(0, 10).join("\n  ")}`);
   for (const s of SENTINELS) {
     const [p, id] = s.split(":");
     if (!providers[p]?.[id]?.cost) throw new DataError(`sentinel model missing or unpriced: ${s}`);
@@ -380,7 +430,15 @@ export function checkChange(prev, next) {
   }
   if (big.length > MAX_BIG_PRICE_CHANGES || (common && big.length / common > MAX_BIG_PRICE_CHANGE_RATIO))
     throw new DataError(`${big.length} large price changes (of ${common}):\n  ${big.slice(0, 20).join("\n  ")}`);
-  return { before: a.size, after: b.size, bigPriceChanges: big };
+  // Modes are still experimental upstream. If most of them vanish at once, the shape
+  // probably moved, and shipping that would quietly drop mode pricing.
+  // Counts mode entries, so losing one kind (say every flex mode) is caught too.
+  const modeCount = (m) => [...m.values()].reduce((n, x) => n + (x.modes ? Object.keys(x.modes).length : 0), 0);
+  const modesBefore = modeCount(a);
+  const modesAfter = modeCount(b);
+  if (modesBefore >= MIN_MODES_FOR_CHECK && modesAfter < modesBefore * (1 - MAX_MODE_DROP_RATIO))
+    throw new DataError(`modes dropped from ${modesBefore} to ${modesAfter}`);
+  return { before: a.size, after: b.size, bigPriceChanges: big, modesBefore, modesAfter };
 }
 
 function sortKeys(o) {

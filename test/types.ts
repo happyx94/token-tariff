@@ -121,3 +121,15 @@ void audioIn;
 void audioOut;
 void audioPrice;
 void audioTierPrice;
+
+// Modes: options on the cost helpers and the mode field on results.
+const fastCost: number | undefined = estimateCost({ modelId, usage: { input: 1 }, serviceTier: "priority" }).totalUSD;
+const modeName: string | undefined = getUsage({ modelId, usage: { input: 1 }, mode: "flex" }).costUSD.mode;
+const modes: ModelInfo["modes"] = getModel(modelId)?.modes;
+void fastCost;
+void modeName;
+void modes;
+// SDKs type service_tier as string | null.
+const sdkTier: string | null = null as string | null;
+const nullTier: number | undefined = estimateCost({ modelId, usage: { input: 1 }, serviceTier: sdkTier }).totalUSD;
+void nullTier;

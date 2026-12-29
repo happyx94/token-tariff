@@ -1,11 +1,15 @@
-import type { Catalog, ModelInfo, PriceTier, Pricing } from "./types.js";
+import type { Catalog, ModelInfo, ModelMode, PriceTier, Pricing } from "./types.js";
 
 /**
  * Compact row: [name, context, inputLimit, outputLimit, input, output, cacheRead,
- * cacheWrite, reasoning, tiers, status, inputAudio, outputAudio]. Trailing empty fields are dropped.
+ * cacheWrite, reasoning, tiers, status, inputAudio, outputAudio, modes]. Trailing empty fields are dropped.
  * Tier row: [above, input, output, cacheRead, cacheWrite, reasoning, inputAudio, outputAudio].
+ * Mode row, keyed by mode name: [serviceTier, input, output, cacheRead, cacheWrite, reasoning, inputAudio, outputAudio].
  */
-export type CompactRow = Array<string | number | null | Array<Array<number | null>>>;
+export type CompactModeRow = Array<string | number | null>;
+export type CompactRow = Array<
+  string | number | null | Array<Array<number | null>> | Record<string, CompactModeRow>
+>;
 export interface CompactData {
   v: 1;
   p: Record<string, Record<string, CompactRow>>;
@@ -26,12 +30,28 @@ function tierFrom(row: Array<number | null>): PriceTier {
   return t;
 }
 
+function modeFrom(row: CompactModeRow): ModelMode {
+  const mode: ModelMode = {};
+  const [tier, input, output, cacheRead, cacheWrite, reasoning, inputAudio, outputAudio] = row;
+  if (typeof tier === "string" && tier) mode.serviceTier = tier;
+  const p: Pricing = {};
+  if (n(input) !== undefined) p.input = input as number;
+  if (n(output) !== undefined) p.output = output as number;
+  if (n(cacheRead) !== undefined) p.cacheRead = cacheRead as number;
+  if (n(cacheWrite) !== undefined) p.cacheWrite = cacheWrite as number;
+  if (n(reasoning) !== undefined) p.reasoning = reasoning as number;
+  if (n(inputAudio) !== undefined) p.inputAudio = inputAudio as number;
+  if (n(outputAudio) !== undefined) p.outputAudio = outputAudio as number;
+  if (p.input !== undefined || p.output !== undefined) mode.pricing = p;
+  return mode;
+}
+
 export function decodeCompact(data: CompactData): Catalog {
   const providers: Record<string, Record<string, ModelInfo>> = {};
   for (const [provider, models] of Object.entries(data.p)) {
     const out: Record<string, ModelInfo> = {};
     for (const [model, row] of Object.entries(models)) {
-      const [name, ctx, inLim, outLim, pIn, pOut, pCR, pCW, pR, tiers, status, pInA, pOutA] = row;
+      const [name, ctx, inLim, outLim, pIn, pOut, pCR, pCW, pR, tiers, status, pInA, pOutA, modes] = row;
       const info: ModelInfo = { id: `${provider}:${model}`, provider, model, limits: {} };
       if (typeof name === "string" && name) info.name = name;
       if (n(ctx) !== undefined) info.limits.context = ctx as number;
@@ -47,6 +67,11 @@ export function decodeCompact(data: CompactData): Catalog {
       if (n(pOutA) !== undefined) p.outputAudio = pOutA as number;
       if (Array.isArray(tiers) && tiers.length) p.tiers = tiers.map(tierFrom);
       if (Object.keys(p).length) info.pricing = p;
+      if (modes && typeof modes === "object" && !Array.isArray(modes)) {
+        const out: Record<string, ModelMode> = {};
+        for (const [k, r] of Object.entries(modes)) if (Array.isArray(r)) out[k] = modeFrom(r);
+        if (Object.keys(out).length) info.modes = out;
+      }
       if (typeof status === "string" && status) info.status = status;
       out[model] = info;
     }

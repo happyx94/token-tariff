@@ -42,6 +42,17 @@ export interface ModelLimits {
   output?: number;
 }
 
+/** A speed or service mode a model can run in (OpenAI priority and flex, Anthropic fast, ...). */
+export interface ModelMode {
+  /** The `service_tier` value that turns the mode on, when the provider uses one. */
+  serviceTier?: string;
+  /**
+   * Flat prices for the mode. Unset when models.dev lists the mode with no price, in which case
+   * a cost in this mode can't be worked out. Long-context tiers don't apply to modes.
+   */
+  pricing?: Omit<Pricing, "tiers">;
+}
+
 export interface ModelInfo {
   /** Canonical id, "provider:model". */
   id: string;
@@ -50,6 +61,8 @@ export interface ModelInfo {
   name?: string;
   limits: ModelLimits;
   pricing?: Pricing;
+  /** Modes keyed by name, e.g. `fast`, `flex`. Only set when the model has any. */
+  modes?: Record<string, ModelMode>;
   status?: string;
 }
 
@@ -90,6 +103,24 @@ export interface ModelsDevModel {
       cache_write?: number;
     };
   };
+  experimental?: {
+    modes?: Record<
+      string,
+      {
+        cost?: {
+          input?: number;
+          output?: number;
+          cache_read?: number;
+          cache_write?: number;
+          reasoning?: number;
+          input_audio?: number;
+          output_audio?: number;
+        };
+        provider?: { body?: Record<string, unknown>; [key: string]: unknown };
+      }
+    >;
+    [key: string]: unknown;
+  };
   [key: string]: unknown;
 }
 
@@ -104,6 +135,23 @@ export type ModelsDevCatalog = Record<string, ModelsDevProvider>;
 
 /** Anything accepted where a catalog is expected. */
 export type CatalogLike = Catalog | ModelsDevCatalog | ModelsDevProvider;
+
+/** Which mode a call ran in. See `ModelInfo.modes`. */
+export interface ModeOptions {
+  /**
+   * Mode name from the catalog, e.g. "fast" (OpenAI priority, Anthropic fast) or "flex".
+   * Wins over `serviceTier`. A name the model doesn't list prices at the list price.
+   * Anthropic's fast mode is turned on with `speed`, not a service tier, so pass `mode: "fast"` for it.
+   */
+  mode?: string | null;
+  /**
+   * The `service_tier` the provider says served the call, e.g. OpenAI's `response.service_tier`
+   * ("priority", "flex", "default"). Matched against each mode's `serviceTier`, then its name.
+   * "default", "auto" and values the model has no mode for price at the list price.
+   * `null` (as the SDKs type it) counts as given, so `providerMetadata` isn't read for a tier.
+   */
+  serviceTier?: string | null;
+}
 
 export interface CatalogOptions {
   /** Catalog to use instead of the bundled one. */
@@ -177,6 +225,11 @@ export interface CostBreakdown {
   reported?: ReportedCost;
   /** Model the computed cost used, when AI Gateway routing metadata pointed to a different provider than the model id. */
   pricedAs?: string;
+  /**
+   * Mode the cost was priced in. When it is set and `totalUSD` isn't, the model lists that
+   * mode with no price, so no cost is given rather than a list price that would be wrong.
+   */
+  mode?: string;
 }
 
 /** CostBreakdown plus the extra field names tokenlens' getTokenCosts returned. */
@@ -225,7 +278,7 @@ export interface StepLike {
 /** A `generateText` result or `onFinish` event, `await result.steps` from `streamText`, a `steps` array, or one step. */
 export type StepsInput = { readonly steps: readonly StepLike[] } | readonly StepLike[] | StepLike;
 
-export interface StepsCostOptions extends CatalogOptions {
+export interface StepsCostOptions extends CatalogOptions, ModeOptions {
   /** Model to price a step with when the step itself doesn't name one the catalog knows (AI SDK 4 and 5 streams). */
   modelId?: string;
   /**

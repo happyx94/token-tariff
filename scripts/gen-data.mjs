@@ -24,6 +24,20 @@ function row(m) {
       v(t.output_audio),
     ]),
   );
+  const modes = {};
+  for (const [name, md] of Object.entries(m.modes ?? {})) {
+    const mc = md.cost ?? {};
+    modes[name] = trim([
+      md.service_tier ?? null,
+      v(mc.input),
+      v(mc.output),
+      v(mc.cache_read),
+      v(mc.cache_write),
+      v(mc.reasoning),
+      v(mc.input_audio),
+      v(mc.output_audio),
+    ]);
+  }
   return trim([
     m.name ?? null,
     v(l.context),
@@ -38,6 +52,7 @@ function row(m) {
     m.status ?? null,
     v(c.input_audio),
     v(c.output_audio),
+    Object.keys(modes).length ? modes : null,
   ]);
 }
 

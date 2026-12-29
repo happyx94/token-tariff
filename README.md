@@ -69,6 +69,33 @@ The audio count is read from:
 
 Prices are USD per 1M tokens. Unknown models, or models without prices, return `{}` (so `totalUSD` is `undefined`), plus `reported` if the gateway sent a cost.
 
+### Service tiers and fast modes
+
+Some models cost more or less depending on how the call was served: OpenAI priority and flex, Anthropic's fast mode, Fireworks priority. models.dev lists these as modes, and they're in the data as `getModel(id).modes`:
+
+```ts
+getModel("openai:gpt-5.5")?.modes;
+// { fast: { serviceTier: "priority", pricing: { input: 12.5, output: 75, ... } },
+//   flex: { serviceTier: "flex", pricing: { input: 2.5, output: 15, ... } } }
+```
+
+Pass the `service_tier` the provider sent back, or a mode name:
+
+```ts
+estimateCost({ modelId: "openai:gpt-5.5", usage: res.usage, serviceTier: res.service_tier }); // "priority" -> fast
+estimateCost({ modelId: "anthropic:claude-opus-5-5", usage: msg.usage, mode: "fast" });
+```
+
+- `mode` wins over `serviceTier`. A `serviceTier` is matched against each mode's `serviceTier`, then its name, so "flex" and "fast" work too.
+- "default", "auto", or a tier the model has no mode for, prices at the list price.
+- The result has `mode` set to the mode it was priced in.
+- Some modes are listed with no price (OpenAI's pro reasoning mode, Bedrock ultrafast). For those you get `{ mode }` with no `totalUSD`, not a list price that would be wrong.
+- models.dev lists one price per mode. Past a long-context threshold, the mode price goes up by the same factor as the model's own tier price (gpt-5.5 flex above 272K: 2.5 x 2 = 5 per 1M input). That's an estimate, since providers don't always publish long-context mode prices.
+- Anthropic turns fast mode on with `speed: "fast"`, not a service tier, so pass `mode: "fast"` for those calls.
+- AI SDK calls need nothing extra when the provider metadata has `serviceTier` (`providerMetadata.openai.serviceTier` on the OpenAI responses API). `estimateStepsCost` reads it per step.
+
+The object forms of `estimateCost`, `getUsage` and `getTokenCosts`, plus `estimateStepsCost` and `createStepCostTracker`, take `mode` and `serviceTier`. The positional `estimateCost(modelId, usage)` form doesn't.
+
 ### Gateway costs (OpenRouter, AI Gateway)
 
 OpenRouter and Vercel AI Gateway send back what they charged. Pass the call's `providerMetadata` and that figure comes back in `reported`, next to token-tariff's own numbers. It is never mixed into `totalUSD`:
@@ -224,12 +251,12 @@ Bundled providers: OpenAI, Anthropic, Google (AI Studio and Vertex, incl. Claude
 
 Most data comes from the models.dev v1 API (`api.json`). Text models that models.dev only publishes in its experimental v2 API, such as `openai:chat-latest`, `openai:gpt-5-search-api` and some Alibaba and Z.ai models, are added from v2 with their text token prices. From v2, models that also bill audio, video or images are skipped, and so are allowlist-only models (OpenAI's cyber models), as models.dev's own rules ask. `fetchModels()` returns the v1 catalog, so it doesn't have these.
 
-About 38 KB gzipped for the main entry, most of it data. `token-tariff/core` is about 10 KB.
+About 40 KB gzipped for the main entry, most of it data. `token-tariff/core` is about 11 KB.
 
 Not covered:
 
 - Token counting. Use your provider's usage numbers or a tokenizer.
-- Batch, flex and priority tiers, regional pricing, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
+- Batch pricing, service tiers models.dev doesn't list for a model, regional pricing, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
 - Prices are list prices from models.dev. They can lag a provider's page by a day or more.
 
 ## Data updates

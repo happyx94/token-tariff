@@ -2,6 +2,15 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.10.0
+
+- Service tier and fast mode pricing. models.dev's per-model modes (`experimental.modes`) are now in the bundled data and in `fromModelsDev` catalogs as `ModelInfo.modes`, each with its `serviceTier` and prices. That covers OpenAI priority (`fast`) and `flex`, Anthropic and Vertex Claude `fast`, Azure, Fireworks and AI Gateway priority, 93 bundled models in all. Calls in these modes were priced at the list price before, so gpt-5.5 on priority came out at 40% of what it costs and flex at 2x.
+- New `mode` and `serviceTier` options on `estimateCost`, `getUsage` and `getTokenCosts` (object form), `estimateStepsCost` and `createStepCostTracker`. `serviceTier` takes what the provider sent back ("priority", "flex", "default"). The result says which mode it used in `mode`.
+- With no option, the AI SDK's `providerMetadata.openai.serviceTier` is used when it's there, also per step. An AI SDK call that OpenAI served on priority now gets the priority price with no code change.
+- A mode listed with no price (OpenAI pro, Bedrock ultrafast) gives `{ mode }` and no total instead of a wrong list price. Past a long-context threshold a mode price goes up by the same factor as the model's own tier.
+- `costFor(model, usage, { mode, serviceTier })` and `resolveMode` in `token-tariff/core`.
+- The data refresh validates mode prices, skips a bad mode without dropping the model, and stops for a manual look if most modes vanish at once.
+
 ## 0.9.0
 
 - Audio pricing. models.dev's `input_audio` and `output_audio` prices are now in the bundled data and in `fromModelsDev` catalogs as `pricing.inputAudio` / `pricing.outputAudio` (tiers too). Audio tokens were priced as text before, which came out low on models where audio costs more, such as Gemini 2.5 Flash-Lite (audio input 0.30 vs 0.10 per 1M) and gpt-realtime-2 on AI Gateway (audio input 32 vs 4).

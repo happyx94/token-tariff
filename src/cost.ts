@@ -1,4 +1,4 @@
-import type { CostBreakdown, ModelInfo, PriceTier, TokenBuckets, UsageInput } from "./types.js";
+import type { CostBreakdown, ModelInfo, ModelMode, ModeOptions, PriceTier, Pricing, TokenBuckets, UsageInput } from "./types.js";
 
 const num = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
@@ -261,6 +261,46 @@ function writeCost(
 
 const PER_TOKEN = 1 / 1_000_000;
 
+/** `service_tier` values that mean the normal price. */
+const STANDARD_TIERS = new Set(["default", "auto", "standard", "on_demand"]);
+
+/**
+ * The model's mode for a call: `mode` by name, else `serviceTier` matched against each mode's
+ * `serviceTier`, then its name. Undefined means the list price.
+ */
+export function resolveMode(
+  model: ModelInfo | undefined,
+  opts?: ModeOptions,
+): { name: string; mode: ModelMode } | undefined {
+  const modes = model?.modes;
+  if (!modes || !opts) return undefined;
+  const byName = (n: string) => {
+    const key = Object.keys(modes).find((k) => k.toLowerCase() === n);
+    return key === undefined ? undefined : { name: key, mode: modes[key] as ModelMode };
+  };
+  if (typeof opts.mode === "string" && opts.mode.trim()) return byName(opts.mode.trim().toLowerCase());
+  if (typeof opts.serviceTier !== "string") return undefined;
+  const tier = opts.serviceTier.trim().toLowerCase();
+  if (!tier || STANDARD_TIERS.has(tier)) return undefined;
+  for (const [name, mode] of Object.entries(modes)) if (mode.serviceTier?.toLowerCase() === tier) return { name, mode };
+  return byName(tier);
+}
+
+/** `rate` raised by the factor `over / under`, when all three are known. */
+function scaled(rate: number | undefined, over: number | undefined, under: number | undefined): number | undefined {
+  return rate === undefined || over === undefined || !under ? undefined : (rate * over) / under;
+}
+
+/** The model's active long-context tier, carried over to a mode's prices. */
+function scaleTier(t: PriceTier, base: Pricing, mode: Pricing): PriceTier {
+  const out: PriceTier = { above: t.above };
+  for (const k of ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h", "cacheWrite12h", "reasoning", "inputAudio", "outputAudio"] as const) {
+    const v = scaled(mode[k], t[k], base[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
 /**
  * Cost in USD for a model and usage. Returns `{}` when the model has no pricing.
  *
@@ -270,12 +310,20 @@ const PER_TOKEN = 1 / 1_000_000;
  * unless `cacheWrite1h` / `cacheWrite12h` prices are set.
  * Long-context tiers apply to the whole request once prompt tokens pass the threshold.
  * Audio input and output use the model's audio prices when it lists them, else the text prices.
+ *
+ * `opts.mode` / `opts.serviceTier` price the call in one of the model's modes (see `resolveMode`).
+ * models.dev lists one price per mode, so past a long-context threshold each mode price is raised
+ * by the same factor as the model's own tier. A mode listed with no price gives `{ mode }` and no cost.
  */
-export function costFor(model: ModelInfo | undefined, usage: UsageInput): CostBreakdown {
-  const p = model?.pricing;
+export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: ModeOptions): CostBreakdown {
+  const m = resolveMode(model, opts);
+  if (m && !m.mode.pricing) return { mode: m.name };
+  const base = model?.pricing;
+  const p = m ? m.mode.pricing : base;
   if (!p) return {};
   const b = toBuckets(usage);
-  const t = activeTier(p.tiers, promptTokens(b));
+  const baseTier = activeTier(base?.tiers, promptTokens(b));
+  const t = m && base && baseTier ? scaleTier(baseTier, base, p) : baseTier;
   const input = t?.input ?? p.input;
   const output = t?.output ?? p.output;
   const reasoning = t?.reasoning ?? p.reasoning ?? output;
@@ -287,8 +335,11 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput): CostBr
   const listsWrite = (t?.cacheWrite ?? p.cacheWrite) !== undefined;
   const cacheWrite12h = t?.cacheWrite12h ?? p.cacheWrite12h ?? (listsWrite ? times(input, 2.5) : input);
   // A tier that raises the text price but lists no audio price never prices audio below text.
-  const inputAudio = t ? (t.inputAudio ?? maxOf(p.inputAudio, t.input) ?? input) : (p.inputAudio ?? input);
-  const outputAudio = t ? (t.outputAudio ?? maxOf(p.outputAudio, t.output) ?? output) : (p.outputAudio ?? output);
+  // A mode with no audio price scales the model's audio price like its text price.
+  const pInputAudio = p.inputAudio ?? (m ? scaled(base?.inputAudio, p.input, base?.input) : undefined);
+  const pOutputAudio = p.outputAudio ?? (m ? scaled(base?.outputAudio, p.output, base?.output) : undefined);
+  const inputAudio = t ? (t.inputAudio ?? maxOf(pInputAudio, t.input) ?? input) : (pInputAudio ?? input);
+  const outputAudio = t ? (t.outputAudio ?? maxOf(pOutputAudio, t.output) ?? output) : (pOutputAudio ?? output);
 
   const part = (tokens: number, rate: number | undefined) =>
     rate === undefined ? undefined : tokens * rate * PER_TOKEN;
@@ -317,5 +368,6 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput): CostBr
   res.totalUSD = parts.length ? parts.reduce((a, c) => a + c, 0) : undefined;
   if (inputAudioUSD !== undefined && res.inputUSD !== undefined) res.inputAudioUSD = inputAudioUSD;
   if (outputAudioUSD !== undefined && res.outputUSD !== undefined) res.outputAudioUSD = outputAudioUSD;
+  if (m) res.mode = m.name;
   return res;
 }

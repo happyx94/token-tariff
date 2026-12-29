@@ -2,6 +2,7 @@ import type {
   Catalog,
   CatalogLike,
   ModelInfo,
+  ModelMode,
   ModelsDevCatalog,
   ModelsDevModel,
   ModelsDevProvider,
@@ -119,6 +120,41 @@ function pricingFromModelsDev(cost: ModelsDevModel["cost"]): Pricing | undefined
   return Object.keys(p).length ? p : undefined;
 }
 
+/** Mode names are short lowercase words like "fast" or "flex". */
+const MODE_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+
+/** `service_tier` from a mode's request body (Bedrock nests it in `additionalModelRequestFields`). */
+function serviceTierOf(body: unknown): string | undefined {
+  const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const nested = b.additionalModelRequestFields;
+  const v =
+    b.service_tier ?? (nested && typeof nested === "object" ? (nested as Record<string, unknown>).service_tier : undefined);
+  return typeof v === "string" && v.trim() ? v.trim().toLowerCase() : undefined;
+}
+
+function modesFromModelsDev(m: ModelsDevModel): Record<string, ModelMode> | undefined {
+  const raw = m.experimental?.modes;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, ModelMode> = {};
+  for (const [key, v] of Object.entries(raw)) {
+    const name = key.toLowerCase();
+    if (!MODE_NAME.test(name) || !v || typeof v !== "object") continue;
+    const mode: ModelMode = {};
+    const tier = serviceTierOf(v.provider?.body);
+    if (tier) mode.serviceTier = tier;
+    if (v.cost !== undefined) {
+      // A listed price that doesn't make sense drops the mode, rather than keeping it as unpriced.
+      const pricing = v.cost && typeof v.cost === "object" ? pricingFromModelsDev(v.cost) : undefined;
+      if (pricing) delete pricing.tiers;
+      if (pricing && !Object.values(pricing).every((x) => typeof x === "number" && x >= 0)) continue;
+      if (!pricing && (!v.cost || typeof v.cost !== "object")) continue;
+      if (pricing && (pricing.input !== undefined || pricing.output !== undefined)) mode.pricing = pricing;
+    }
+    out[name] = mode;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 function modelFromModelsDev(provider: string, id: string, m: ModelsDevModel): ModelInfo {
   const limit = m.limit && typeof m.limit === "object" ? m.limit : {};
   const info: ModelInfo = {
@@ -133,6 +169,8 @@ function modelFromModelsDev(provider: string, id: string, m: ModelsDevModel): Mo
   if (isNum(limit.output)) info.limits.output = limit.output;
   const pricing = pricingFromModelsDev(m.cost);
   if (pricing) info.pricing = pricing;
+  const modes = modesFromModelsDev(m);
+  if (modes) info.modes = modes;
   if (typeof m.status === "string") info.status = m.status;
   return info;
 }

@@ -10,6 +10,7 @@ import type {
   ContextData,
   CostBreakdown,
   ModelInfo,
+  ModeOptions,
   StepCost,
   StepLike,
   StepsCost,
@@ -49,7 +50,8 @@ export interface TokenBreakdown {
 }
 
 type ModelArgs = { modelId: string } & CatalogOptions;
-type UsageArgs = ModelArgs & {
+type UsageArgs = ModelArgs &
+  ModeOptions & {
   usage: UsageInput;
   /**
    * AI SDK `providerMetadata` from the same call or step. AI Gateway and OpenRouter cost
@@ -166,6 +168,29 @@ export function consumedTokens(usage: UsageInput): number {
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
 /**
+ * The service tier the AI SDK put in provider metadata (`providerMetadata.openai.serviceTier`,
+ * also under `azure` and other OpenAI-compatible keys), when there is exactly one.
+ */
+function metadataServiceTier(providerMetadata: unknown): string | undefined {
+  if (!providerMetadata || typeof providerMetadata !== "object") return undefined;
+  let found: string | undefined;
+  for (const v of Object.values(providerMetadata as Record<string, unknown>)) {
+    const t = v && typeof v === "object" ? (v as Record<string, unknown>).serviceTier : undefined;
+    if (typeof t !== "string") continue;
+    if (found !== undefined && found !== t) return undefined;
+    found = t;
+  }
+  return found;
+}
+
+/** Explicit options win; else the tier from provider metadata. */
+function modeOptions(opts: ModeOptions | undefined, providerMetadata: unknown): ModeOptions | undefined {
+  if (opts?.mode !== undefined || opts?.serviceTier !== undefined) return opts;
+  const serviceTier = metadataServiceTier(providerMetadata);
+  return serviceTier !== undefined ? { serviceTier } : undefined;
+}
+
+/**
  * Build the API around a catalog. The main entry point binds the bundled data;
  * `token-tariff/core` exports this so you can bring your own catalog.
  */
@@ -209,6 +234,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     providerMetadata?: unknown,
     provider?: string,
     lookupIn: string | undefined = provider,
+    modeOpts?: ModeOptions,
   ) => {
     const { m, pricedAs } = served(modelId, c, providerMetadata, lookupIn);
     // Usage rules follow the provider that served the call: the one given (if known), else the priced model's.
@@ -217,8 +243,9 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     const res = costFor(
       m,
       providerMetadata || servedBy ? usageWithMetadata(usage, providerMetadata, { provider: servedBy }) : usage,
+      modeOptions(modeOpts, providerMetadata),
     );
-    if (pricedAs && res.totalUSD !== undefined) res.pricedAs = pricedAs;
+    if (pricedAs && (res.totalUSD !== undefined || res.mode !== undefined)) res.pricedAs = pricedAs;
     const reported = reportedCost(usage, providerMetadata);
     if (reported) res.reported = reported;
     return { m, res };
@@ -226,7 +253,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
 
   const estimateCost = ((a: UsageArgs | string, usage?: UsageInput, catalog?: CatalogLike) => {
     if (typeof a === "string") return priced(a, usage, pick(catalog)).res;
-    return priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata, a.provider).res;
+    return priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata, a.provider, a.provider, a).res;
   }) as Tariff["estimateCost"];
 
   /** The provider a step names itself (AI SDK 6 and later). AI Gateway names the upstream one in the id instead. */
@@ -281,7 +308,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     // With no model found, gateway routing can still name one the catalog has. The model is already
     // resolved, so the provider only sets the usage rules here (else the priced model's provider does).
     const servedBy = ownProvider(step) ?? opts?.provider;
-    const { m: used, res } = priced(m?.id ?? "", usage, c, stepMetadata(step), servedBy, "");
+    const { m: used, res } = priced(m?.id ?? "", usage, c, stepMetadata(step), servedBy, "", opts);
     const model = m?.id ?? used?.id;
     const out: StepCost = { step: stepNumber(step, index), ...(model ? { model } : {}), ...res };
     if (badUsage(usage)) {
@@ -366,7 +393,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     const r =
       typeof a === "string"
         ? priced(a, usage, pick(catalog))
-        : priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata, a.provider);
+        : priced(a.modelId, a.usage, pick(undefined, a), a.providerMetadata, a.provider, a.provider, a);
     return { context: contextOf(r.m), costUSD: withAliases(r.res) };
   }) as Tariff["getUsage"];
 
