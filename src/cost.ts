@@ -288,11 +288,32 @@ export function resolveMode(
 
 /**
  * Batch API price factor by provider id, from each provider's pricing docs. OpenAI, Anthropic and
- * Google bill every token in a batch at half the standard price, cache reads and writes included.
+ * Google bill every token in a batch at half the standard price, cache reads and writes included,
+ * except cache reads on the Gemini models in `batchCacheReadFactor`.
  */
 export const BATCH_FACTORS: Readonly<Record<string, number>> = Object.freeze(
   Object.assign(Object.create(null) as Record<string, number>, { openai: 0.5, anthropic: 0.5, google: 0.5 }),
 );
+
+/**
+ * Gemini models whose batch cache reads cost the standard cache price: the batch and cache discounts
+ * don't stack. Google's pricing page lists "Same as Standard" for these, and Gemini 2.x cache hits take
+ * precedence over the batch discount. Gemini 3 and later models halve cache reads in a batch too.
+ */
+const GEMINI_BATCH_FULL_CACHE = new Set([
+  "gemini-3-flash-preview",
+  "gemini-3.1-pro-preview",
+  "gemini-3.1-pro-preview-customtools",
+  // Priced as gemini-3.1-pro-preview in the data, which is where the alias points today.
+  "gemini-pro-latest",
+]);
+
+/** Batch factor for cache reads: the provider's factor, or 1 where the discounts don't stack. */
+function batchCacheReadFactor(model: Pick<ModelInfo, "provider" | "model">, factor: number): number {
+  if (model.provider !== "google") return factor;
+  const id = model.model.trim().toLowerCase().replace(/^models\//, "");
+  return /^gemini-2([.-]|$)/.test(id) || GEMINI_BATCH_FULL_CACHE.has(id) ? 1 : factor;
+}
 
 /** A mode or a non-standard service tier was asked for. */
 function asksForTier(opts: ModeOptions): boolean {
@@ -352,6 +373,7 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
   const input = t?.input ?? p.input;
   const output = t?.output ?? p.output;
   const reasoning = t?.reasoning ?? p.reasoning ?? output;
+  const cacheReadListed = (t?.cacheRead ?? p.cacheRead) !== undefined;
   const cacheRead = t?.cacheRead ?? p.cacheRead ?? input;
   const cacheWrite = t?.cacheWrite ?? p.cacheWrite ?? input;
   const times = (rate: number | undefined, k: number) => (rate === undefined ? undefined : rate * k);
@@ -393,7 +415,9 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
     res.inputUSD = cut(res.inputUSD);
     res.outputUSD = cut(res.outputUSD);
     res.reasoningUSD = cut(res.reasoningUSD);
-    res.cacheReadUSD = cut(res.cacheReadUSD);
+    // With no cache price listed, cache reads cost the input price, so they get the batch cut like input.
+    const cacheK = model && cacheReadListed ? batchCacheReadFactor(model, k) : k;
+    res.cacheReadUSD = res.cacheReadUSD === undefined ? undefined : res.cacheReadUSD * cacheK;
     res.cacheWriteUSD = cut(res.cacheWriteUSD);
   }
   const parts = [res.inputUSD, res.outputUSD, res.reasoningUSD, res.cacheReadUSD, res.cacheWriteUSD].filter(

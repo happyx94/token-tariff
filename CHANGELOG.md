@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.11.3
+
+- Fix: batch cache reads on some Gemini models were halved, but Google bills them at the standard cache price there. Google's pricing page lists the batch cache price as the same as standard for `gemini-3.1-pro-preview` (and `-customtools`), `gemini-3-flash-preview` and `gemini-2.5-flash-lite`, and Google's batch docs say the two discounts don't stack on Gemini 2.x. `gemini-pro-latest` follows 3.1 Pro Preview. Those now keep the full cache price in a batch; input, output and audio are still halved. A model with no cache price listed still gets half the input price for cache reads. Calls without `batch` are priced as before.
+
 ## 0.11.1
 
 - Fix: a batch call that ran on another provider but was found under the first-party entry got half price. `bedrock/claude-sonnet-4-6`, `vertex/gemini-2.5-pro`, an Azure deployment name with `provider: "azure"` or an `azure.chat` step, and the same ids as a step's model or the steps' `modelId` now give `{ batch: true }` and no total, since Bedrock, Vertex and Azure set their own batch prices. A `provider` name token-tariff doesn't know and a bare Vertex snapshot id (`claude-sonnet-4-6@20260101`) count as another provider too. With AI Gateway, the route in `providerMetadata` decides. Calls without `batch` are priced as before.

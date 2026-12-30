@@ -67,6 +67,63 @@ test("Google: every price halved, cache hits too", () => {
   close(c.totalUSD, 0.75 + 3.75 + 0.0375);
 });
 
+test("Google: cache reads keep the standard price where the discounts don't stack", () => {
+  // Google's pricing page lists the batch cache price "Same as Standard" for these, and Gemini 2.x
+  // cache hits take precedence over the batch discount. Input and output are still halved.
+  const pricing = { input: 2, output: 12, cacheRead: 0.2, tiers: [{ above: 3_000_000, input: 4, output: 18, cacheRead: 0.4 }] };
+  const ids = ["gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools", "gemini-3-flash-preview", "gemini-pro-latest", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash"];
+  const c = createCatalog(ids.map((model) => ({ provider: "google", model, limits: {}, pricing })));
+  const tt = createTariff(c);
+  for (const id of ids) {
+    const r = tt.estimateCost({ modelId: `google:${id}`, usage: { input: M, output: M, cacheReads: M }, batch: true });
+    close(r.inputUSD, 1);
+    close(r.outputUSD, 6);
+    close(r.cacheReadUSD, 0.2);
+    close(r.totalUSD, 7.2);
+    assert.equal(r.batch, true);
+  }
+  // Matched without regard to case, on the model itself (costFor).
+  const odd = { provider: "google", model: "Gemini-2.5-Flash", limits: {}, pricing };
+  close(costFor(odd, { cacheReads: M }, { batch: true }).cacheReadUSD, 0.2);
+  const prefixed = { provider: "google", model: "models/gemini-3-flash-preview", limits: {}, pricing };
+  close(costFor(prefixed, { cacheReads: M }, { batch: true }).cacheReadUSD, 0.2);
+  // The long-context cache price isn't halved either.
+  const big = tt.estimateCost({ modelId: "google:gemini-3.1-pro-preview", usage: { input: 3 * M, output: 0, cacheReads: M }, batch: true });
+  close(big.cacheReadUSD, 0.4);
+  close(big.inputUSD, 6);
+});
+
+test("Google: Gemini 3 and later halve cache reads; other providers aren't matched by name", () => {
+  const pricing = { input: 1.5, output: 7.5, cacheRead: 0.15 };
+  const c = createCatalog([
+    { provider: "google", model: "gemini-3.8-flash", limits: {}, pricing },
+    { provider: "google", model: "gemini-4-hydrogen", limits: {}, pricing },
+    { provider: "google", model: "gemini-3.1-flash-lite", limits: {}, pricing },
+    { provider: "google", model: "gemini-20-flash", limits: {}, pricing },
+    { provider: "openai", model: "gemini-2.5-pro", limits: {}, pricing },
+  ]);
+  const tt = createTariff(c);
+  for (const id of ["google:gemini-3.8-flash", "google:gemini-4-hydrogen", "google:gemini-3.1-flash-lite", "google:gemini-20-flash", "openai:gemini-2.5-pro"]) {
+    close(tt.estimateCost({ modelId: id, usage: { cacheReads: M }, batch: true }).cacheReadUSD, 0.075);
+  }
+  // Without batch nothing changes.
+  close(tt.estimateCost({ modelId: "google:gemini-3.8-flash", usage: { cacheReads: M } }).cacheReadUSD, 0.15);
+});
+
+test("Google: with no cache price listed, batch cache reads are halved like input", () => {
+  const m = { provider: "google", model: "gemini-2.5-flash-image", limits: {}, pricing: { input: 0.3, output: 2.5 } };
+  const r = costFor(m, { input: M, cacheReads: M }, { batch: true });
+  close(r.inputUSD, 0.15);
+  close(r.cacheReadUSD, 0.15);
+});
+
+test("bundled data: gemini-2.5-flash-lite batch cache reads match Google's batch table", () => {
+  const r = bundled.estimateCost({ modelId: "google:gemini-2.5-flash-lite", usage: { input: M, output: M, cacheReads: M }, batch: true });
+  if (r.totalUSD === undefined) return; // model left the bundled data
+  const list = bundled.estimateCost({ modelId: "google:gemini-2.5-flash-lite", usage: { cacheReads: M } });
+  close(r.cacheReadUSD, list.cacheReadUSD);
+});
+
 test("Google: audio input halved, and still part of the input figure", () => {
   const usage = {
     promptTokenCount: 1000,
