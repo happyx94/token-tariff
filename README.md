@@ -94,7 +94,21 @@ estimateCost({ modelId: "anthropic:claude-opus-5-5", usage: msg.usage, mode: "fa
 - Anthropic turns fast mode on with `speed: "fast"`, not a service tier, so pass `mode: "fast"` for those calls.
 - AI SDK calls need nothing extra when the provider metadata has `serviceTier` (`providerMetadata.openai.serviceTier` on the OpenAI responses API). `estimateStepsCost` reads it per step.
 
-The object forms of `estimateCost`, `getUsage` and `getTokenCosts`, plus `estimateStepsCost` and `createStepCostTracker`, take `mode` and `serviceTier`. The positional `estimateCost(modelId, usage)` form doesn't.
+The object forms of `estimateCost`, `getUsage` and `getTokenCosts`, plus `estimateStepsCost` and `createStepCostTracker`, take `mode`, `serviceTier` and `batch`. The positional `estimateCost(modelId, usage)` form doesn't.
+
+### Batch API calls
+
+OpenAI's Batch API, Anthropic's Message Batches and Gemini's Batch Mode bill half the list price. Pass `batch: true` for those calls:
+
+```ts
+estimateCost({ modelId: "anthropic:claude-sonnet-5-5", usage: msg.usage, batch: true });
+estimateStepsCost(steps, { batch: true });
+```
+
+- All three bill every token in a batch at half the standard price: input, output (thinking included), audio, cache reads and writes, and long-context prices.
+- Other providers (Vertex, Bedrock, Azure, gateways) run their own batch products with their own prices. For those you get `{ batch: true }` with no `totalUSD`, not a guess.
+- Batch calls run at the standard tier, so a batch call that also asks for a mode or a non-standard service tier (`mode: "fast"`, `serviceTier: "flex"`) gives no total either. A service tier in `providerMetadata` isn't read when `batch` is set.
+- The result has `batch: true`. The factors are in `BATCH_FACTORS` from `token-tariff/core`.
 
 ### Gateway costs (OpenRouter, AI Gateway)
 
@@ -256,7 +270,7 @@ About 40 KB gzipped for the main entry, most of it data. `token-tariff/core` is 
 Not covered:
 
 - Token counting. Use your provider's usage numbers or a tokenizer.
-- Batch pricing, service tiers models.dev doesn't list for a model, regional pricing, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
+- Batch pricing on providers other than OpenAI, Anthropic and Google, service tiers models.dev doesn't list for a model, regional pricing, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
 - Prices are list prices from models.dev. They can lag a provider's page by a day or more.
 
 ## Data updates

@@ -286,6 +286,22 @@ export function resolveMode(
   return byName(tier);
 }
 
+/**
+ * Batch API price factor by provider id, from each provider's pricing docs. OpenAI, Anthropic and
+ * Google bill every token in a batch at half the standard price, cache reads and writes included.
+ */
+export const BATCH_FACTORS: Readonly<Record<string, number>> = Object.freeze(
+  Object.assign(Object.create(null) as Record<string, number>, { openai: 0.5, anthropic: 0.5, google: 0.5 }),
+);
+
+/** A mode or a non-standard service tier was asked for. */
+function asksForTier(opts: ModeOptions): boolean {
+  if (typeof opts.mode === "string" && opts.mode.trim()) return true;
+  if (typeof opts.serviceTier !== "string") return false;
+  const tier = opts.serviceTier.trim().toLowerCase();
+  return tier !== "" && !STANDARD_TIERS.has(tier);
+}
+
 /** `rate` raised by the factor `over / under`, when all three are known. */
 function scaled(rate: number | undefined, over: number | undefined, under: number | undefined): number | undefined {
   return rate === undefined || over === undefined || !under ? undefined : (rate * over) / under;
@@ -314,9 +330,18 @@ function scaleTier(t: PriceTier, base: Pricing, mode: Pricing): PriceTier {
  * `opts.mode` / `opts.serviceTier` price the call in one of the model's modes (see `resolveMode`).
  * models.dev lists one price per mode, so past a long-context threshold each mode price is raised
  * by the same factor as the model's own tier. A mode listed with no price gives `{ mode }` and no cost.
+ *
+ * `opts.batch` prices a batch API call with the model provider's factor in `BATCH_FACTORS`. A provider
+ * with no factor, or a batch call that also asks for a mode or service tier, gives `{ batch: true }`
+ * (plus `mode` when it resolved) and no cost.
  */
 export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: ModeOptions): CostBreakdown {
   const m = resolveMode(model, opts);
+  if (opts?.batch === true && (model?.pricing || m?.mode.pricing)) {
+    const known = model !== undefined && Object.prototype.hasOwnProperty.call(BATCH_FACTORS, model.provider);
+    if (!known || asksForTier(opts)) return m ? { mode: m.name, batch: true } : { batch: true };
+  }
+  const batch = opts?.batch === true && model ? BATCH_FACTORS[model.provider] : undefined;
   if (m && !m.mode.pricing) return { mode: m.name };
   const base = model?.pricing;
   const p = m ? m.mode.pricing : base;
@@ -362,12 +387,22 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
     cacheReadUSD: part(b.cacheRead, cacheRead),
     cacheWriteUSD: writeCost(b, cacheWrite, cacheWrite1h, cacheWrite12h),
   };
+  const k = batch ?? 1;
+  if (batch !== undefined) {
+    const cut = (v: number | undefined) => (v === undefined ? undefined : v * k);
+    res.inputUSD = cut(res.inputUSD);
+    res.outputUSD = cut(res.outputUSD);
+    res.reasoningUSD = cut(res.reasoningUSD);
+    res.cacheReadUSD = cut(res.cacheReadUSD);
+    res.cacheWriteUSD = cut(res.cacheWriteUSD);
+  }
   const parts = [res.inputUSD, res.outputUSD, res.reasoningUSD, res.cacheReadUSD, res.cacheWriteUSD].filter(
     (v): v is number => v !== undefined,
   );
   res.totalUSD = parts.length ? parts.reduce((a, c) => a + c, 0) : undefined;
-  if (inputAudioUSD !== undefined && res.inputUSD !== undefined) res.inputAudioUSD = inputAudioUSD;
-  if (outputAudioUSD !== undefined && res.outputUSD !== undefined) res.outputAudioUSD = outputAudioUSD;
+  if (inputAudioUSD !== undefined && res.inputUSD !== undefined) res.inputAudioUSD = inputAudioUSD * k;
+  if (outputAudioUSD !== undefined && res.outputUSD !== undefined) res.outputAudioUSD = outputAudioUSD * k;
   if (m) res.mode = m.name;
+  if (batch !== undefined) res.batch = true;
   return res;
 }

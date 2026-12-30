@@ -2,6 +2,12 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.11.0
+
+- Batch API pricing. New `batch: true` option on `estimateCost`, `getUsage` and `getTokenCosts` (object form), `estimateStepsCost` and `createStepCostTracker`. OpenAI Batch, Anthropic Message Batches and Gemini Batch Mode bill every token at half the standard price, cache reads and writes included. Batch jobs were priced at the full list price before, so they came out at 2x.
+- Providers with no batch price, and a batch call that also asks for a mode or a non-standard service tier, give `{ batch: true }` and no total. The result has `batch: true` when it was priced as a batch call.
+- `BATCH_FACTORS` in `token-tariff/core`, and `costFor(model, usage, { batch: true })`.
+
 ## 0.10.0
 
 - Service tier and fast mode pricing. models.dev's per-model modes (`experimental.modes`) are now in the bundled data and in `fromModelsDev` catalogs as `ModelInfo.modes`, each with its `serviceTier` and prices. That covers OpenAI priority (`fast`) and `flex`, Anthropic and Vertex Claude `fast`, Azure, Fireworks and AI Gateway priority, 93 bundled models in all. Calls in these modes were priced at the list price before, so gpt-5.5 on priority came out at 40% of what it costs and flex at 2x.

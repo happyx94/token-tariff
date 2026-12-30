@@ -151,6 +151,13 @@ export interface ModeOptions {
    * `null` (as the SDKs type it) counts as given, so `providerMetadata` isn't read for a tier.
    */
   serviceTier?: string | null;
+  /**
+   * The call went through the provider's batch API: OpenAI Batch, Anthropic Message Batches or
+   * Gemini Batch Mode, which bill every token at half the list price. Only `true` turns it on.
+   * Other providers, and a batch call that also asks for a mode or a non-standard service tier,
+   * give `{ batch: true }` and no total. With `batch`, a service tier from `providerMetadata` isn't read.
+   */
+  batch?: boolean;
 }
 
 export interface CatalogOptions {
@@ -230,6 +237,11 @@ export interface CostBreakdown {
    * mode with no price, so no cost is given rather than a list price that would be wrong.
    */
   mode?: string;
+  /**
+   * Set when the call was priced as a batch call (`batch: true`). With no `totalUSD`, token-tariff
+   * has no batch price for the provider, or the mode can't run in a batch.
+   */
+  batch?: true;
 }
 
 /** CostBreakdown plus the extra field names tokenlens' getTokenCosts returned. */
@@ -317,7 +329,7 @@ export interface StepsCost {
   outputAudioUSD?: number;
   totalUSD?: number;
   steps: StepCost[];
-  /** `step` numbers that couldn't be priced (unknown model or no prices). */
+  /** `step` numbers that couldn't be priced (unknown model, no prices, or a batch call token-tariff has no price for). */
   unpriced: number[];
   /** Gateway figures summed over the steps, when they sent them. */
   reported?: ReportedTotals;

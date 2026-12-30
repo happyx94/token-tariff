@@ -183,11 +183,11 @@ function metadataServiceTier(providerMetadata: unknown): string | undefined {
   return found;
 }
 
-/** Explicit options win; else the tier from provider metadata. */
+/** Explicit options win; else the tier from provider metadata (not read for batch calls). */
 function modeOptions(opts: ModeOptions | undefined, providerMetadata: unknown): ModeOptions | undefined {
-  if (opts?.mode !== undefined || opts?.serviceTier !== undefined) return opts;
+  if (opts?.mode !== undefined || opts?.serviceTier !== undefined || opts?.batch === true) return opts;
   const serviceTier = metadataServiceTier(providerMetadata);
-  return serviceTier !== undefined ? { serviceTier } : undefined;
+  return serviceTier !== undefined ? { serviceTier } : opts;
 }
 
 /**
@@ -245,7 +245,7 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
       providerMetadata || servedBy ? usageWithMetadata(usage, providerMetadata, { provider: servedBy }) : usage,
       modeOptions(modeOpts, providerMetadata),
     );
-    if (pricedAs && (res.totalUSD !== undefined || res.mode !== undefined)) res.pricedAs = pricedAs;
+    if (pricedAs && (res.totalUSD !== undefined || res.mode !== undefined || res.batch)) res.pricedAs = pricedAs;
     const reported = reportedCost(usage, providerMetadata);
     if (reported) res.reported = reported;
     return { m, res };

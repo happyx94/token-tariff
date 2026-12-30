@@ -4,6 +4,6 @@ export type { Tariff, NormalizedUsage, TokenBreakdown, StepCostTracker } from ".
 export { fromModelsDev, createCatalog, lookupModel, lookupInProvider } from "./catalog.js";
 export { reportedCost } from "./reported.js";
 export { usageWithMetadata } from "./metadata.js";
-export { toBuckets, costFor, resolveMode } from "./cost.js";
+export { toBuckets, costFor, resolveMode, BATCH_FACTORS } from "./cost.js";
 export { fetchModels, MODELS_DEV_URL } from "./fetch.js";
 export type * from "./types.js";
