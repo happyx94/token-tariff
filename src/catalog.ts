@@ -252,17 +252,40 @@ function getIndex(catalog: Catalog): CatalogIndex {
 
 /** Map a provider name (or AI SDK provider string like "google.vertex.chat") to a catalog key. */
 function resolveProvider(raw: string, idx: CatalogIndex): string | undefined {
+  return resolveName(raw, (name) => idx.byProvider.has(name));
+}
+
+function resolveName(raw: string, has: (name: string) => boolean): string | undefined {
   let p = raw;
   for (;;) {
     for (const cand of [p, PROVIDER_ALIASES[p], p.replace(/\./g, "-")]) {
-      if (cand && idx.byProvider.has(cand)) return cand;
+      if (cand && has(cand)) return cand;
       const aliased = cand ? PROVIDER_ALIASES[cand] : undefined;
-      if (aliased && idx.byProvider.has(aliased)) return aliased;
+      if (aliased && has(aliased)) return aliased;
     }
     const dot = p.lastIndexOf(".");
     if (dot <= 0) return undefined;
     p = p.slice(0, dot);
   }
+}
+
+const KNOWN_PROVIDERS = new Set([...PROVIDER_PRIORITY, ...GATEWAYS, ...Object.values(PROVIDER_ALIASES)]);
+
+/**
+ * The provider a provider name or an id's "provider:" / "provider/" prefix asks for, as a catalog key.
+ * Also answers for well-known providers this catalog doesn't list ("azure" in a catalog with only openai).
+ * With `fromId`, the prefix of a model id is read instead.
+ */
+export function requestedProvider(catalog: Catalog, raw: string, fromId = false): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  let p = raw.trim().toLowerCase();
+  if (fromId) {
+    const sep = p.search(/[:/]/);
+    if (sep <= 0) return undefined;
+    p = p.slice(0, sep);
+  }
+  if (!p) return undefined;
+  return resolveProvider(p, getIndex(catalog)) ?? resolveName(p, (name) => KNOWN_PROVIDERS.has(name));
 }
 
 const dotToDash = (s: string) => s.replace(/(\d)\.(\d)/g, "$1-$2");

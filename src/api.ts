@@ -1,4 +1,4 @@
-import { hasProvider, lookupInProvider, lookupModel, listCatalogModels, toCatalog } from "./catalog.js";
+import { hasProvider, lookupInProvider, lookupModel, listCatalogModels, requestedProvider, toCatalog } from "./catalog.js";
 import { costFor, promptTokens, toBuckets } from "./cost.js";
 import { isBedrockProvider, usageWithMetadata } from "./metadata.js";
 import { gatewayRoute, reportedCost } from "./reported.js";
@@ -214,18 +214,43 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     return c ? listCatalogModels(c, filter) : [];
   };
 
-  /** Model to price: the one AI Gateway says served the call, when the catalog has it with prices. */
+  /**
+   * Model to price: the one AI Gateway says served the call, when the catalog has it with prices.
+   * `routed` is the provider the gateway route names, as a catalog key when it is one we know.
+   */
   const served = (modelId: string, c: Catalog | undefined, providerMetadata: unknown, provider?: string) => {
     const m = findIn(modelId, c, provider);
     const route = providerMetadata && c ? gatewayRoute(providerMetadata) : {};
-    if (!c || !route.provider || !route.model) return { m };
-    const s = lookupInProvider(c, route.provider, route.model);
-    return s?.pricing && s.provider !== m?.provider ? { m: s, pricedAs: s.id } : { m };
+    if (!c || !route.provider) return { m };
+    const s = route.model ? lookupInProvider(c, route.provider, route.model) : undefined;
+    const routed = s?.provider ?? providerKey(c, route.provider);
+    return s?.pricing && s.provider !== m?.provider ? { m: s, pricedAs: s.id, routed } : { m, routed };
   };
 
   /** A model id looked up in `provider` first, then anywhere. */
   const findIn = (modelId: string, c: Catalog | undefined, provider?: string) =>
     (c && provider && hasProvider(c, provider) ? lookupInProvider(c, provider, modelId) : undefined) ?? find(modelId, c);
+
+  /** A provider name as a catalog key. A name we don't know is kept as given, so it never matches a catalog provider. */
+  const providerKey = (c: Catalog, provider: string): string | undefined =>
+    requestedProvider(c, provider) ?? (provider.trim().toLowerCase() || undefined);
+
+  /**
+   * The provider a call says it ran on: the `provider` given, else the first model id with a provider prefix
+   * ("bedrock/...", "azure:..."). A bare Vertex snapshot id ("claude-sonnet-4-6@20260101") counts as Vertex.
+   */
+  const askedProvider = (ids: Array<string | undefined>, c: Catalog, provider?: string): string | undefined => {
+    if (provider) return providerKey(c, provider);
+    for (const id of ids) {
+      const p = id ? requestedProvider(c, id, true) : undefined;
+      if (p) return p;
+    }
+    return ids.some((id) => id && /@(\d{8}|default)$/i.test(id.trim())) ? "google-vertex" : undefined;
+  };
+
+  /** Same provider for batch purposes. Claude on Vertex is its own models.dev provider (as in token-tariff-swift). */
+  const sameProvider = (asked: string, priced: string) =>
+    asked === priced || (asked === "google-vertex" && priced === "google-vertex-anthropic");
 
   const priced = (
     modelId: string,
@@ -235,17 +260,27 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     provider?: string,
     lookupIn: string | undefined = provider,
     modeOpts?: ModeOptions,
+    askedIds: Array<string | undefined> = [modelId],
   ) => {
-    const { m, pricedAs } = served(modelId, c, providerMetadata, lookupIn);
+    const { m, pricedAs, routed } = served(modelId, c, providerMetadata, lookupIn);
     // Usage rules follow the provider that served the call: the one given (if known), else the priced model's.
     const known = provider && ((c && hasProvider(c, provider)) || isBedrockProvider(provider));
     const servedBy = known ? provider : m?.provider;
-    const res = costFor(
+    let res = costFor(
       m,
       providerMetadata || servedBy ? usageWithMetadata(usage, providerMetadata, { provider: servedBy }) : usage,
       modeOptions(modeOpts, providerMetadata),
     );
     if (pricedAs && (res.totalUSD !== undefined || res.mode !== undefined || res.batch)) res.pricedAs = pricedAs;
+    // A batch call that ran on one provider ("bedrock/claude-...", provider "azure", an AI Gateway route to
+    // Vertex) but was priced from another (the first-party entry) has no batch price: those set their own.
+    // An AI Gateway route decides when there is one.
+    if (res.batch && m && c) {
+      const asked = routed ?? askedProvider(askedIds, c, provider);
+      if (asked && !sameProvider(asked, m.provider)) {
+        res = res.mode !== undefined ? { mode: res.mode, batch: true } : { batch: true };
+      }
+    }
     const reported = reportedCost(usage, providerMetadata);
     if (reported) res.reported = reported;
     return { m, res };
@@ -308,7 +343,12 @@ export function createTariff(defaultCatalog?: Catalog | (() => Catalog)): Tariff
     // With no model found, gateway routing can still name one the catalog has. The model is already
     // resolved, so the provider only sets the usage rules here (else the priced model's provider does).
     const servedBy = ownProvider(step) ?? opts?.provider;
-    const { m: used, res } = priced(m?.id ?? "", usage, c, stepMetadata(step), servedBy, "", opts);
+    const ids = stepModelIds(step);
+    const { m: used, res } = priced(m?.id ?? "", usage, c, stepMetadata(step), servedBy, "", opts, [
+      ids.requestModelId,
+      ids.responseModelId,
+      opts?.modelId,
+    ]);
     const model = m?.id ?? used?.id;
     const out: StepCost = { step: stepNumber(step, index), ...(model ? { model } : {}), ...res };
     if (badUsage(usage)) {

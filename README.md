@@ -106,7 +106,8 @@ estimateStepsCost(steps, { batch: true });
 ```
 
 - All three bill every token in a batch at half the standard price: input, output (thinking included), audio, cache reads and writes, and long-context prices.
-- Other providers (Vertex, Bedrock, Azure, gateways) run their own batch products with their own prices. For those you get `{ batch: true }` with no `totalUSD`, not a guess.
+- Other providers (Vertex, Bedrock, Azure, OpenRouter and other hosts) run their own batch products with their own prices. For those you get `{ batch: true }` with no `totalUSD`, not a guess.
+- The provider a call ran on comes from the AI Gateway route in `providerMetadata` when there is one, else `provider` (or the step's own provider), else the id's prefix (`bedrock/claude-sonnet-4-6`, `vertex/gemini-2.5-pro`), so those get no total even when the model is only found under the first-party entry. So does an Azure deployment name looked up as `gpt-4o`, and a `provider` name token-tariff doesn't know. Gateway ids like `openai/gpt-4o` are priced as the first party.
 - Batch calls run at the standard tier, so a batch call that also asks for a mode or a non-standard service tier (`mode: "fast"`, `serviceTier: "flex"`) gives no total either. A service tier in `providerMetadata` isn't read when `batch` is set.
 - The result has `batch: true`. The factors are in `BATCH_FACTORS` from `token-tariff/core`.
 

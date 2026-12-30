@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.11.1
+
+- Fix: a batch call that ran on another provider but was found under the first-party entry got half price. `bedrock/claude-sonnet-4-6`, `vertex/gemini-2.5-pro`, an Azure deployment name with `provider: "azure"` or an `azure.chat` step, and the same ids as a step's model or the steps' `modelId` now give `{ batch: true }` and no total, since Bedrock, Vertex and Azure set their own batch prices. A `provider` name token-tariff doesn't know and a bare Vertex snapshot id (`claude-sonnet-4-6@20260101`) count as another provider too. With AI Gateway, the route in `providerMetadata` decides. Calls without `batch` are priced as before.
+
 ## 0.11.0
 
 - Batch API pricing. New `batch: true` option on `estimateCost`, `getUsage` and `getTokenCosts` (object form), `estimateStepsCost` and `createStepCostTracker`. OpenAI Batch, Anthropic Message Batches and Gemini Batch Mode bill every token at half the standard price, cache reads and writes included. Batch jobs were priced at the full list price before, so they came out at 2x.

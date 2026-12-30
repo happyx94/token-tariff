@@ -155,7 +155,10 @@ export interface ModeOptions {
    * The call went through the provider's batch API: OpenAI Batch, Anthropic Message Batches or
    * Gemini Batch Mode, which bill every token at half the list price. Only `true` turns it on.
    * Other providers, and a batch call that also asks for a mode or a non-standard service tier,
-   * give `{ batch: true }` and no total. With `batch`, a service tier from `providerMetadata` isn't read.
+   * give `{ batch: true }` and no total. So does a call that ran on another provider but was found under
+   * the first-party entry. The provider comes from the AI Gateway route when there is one, else `provider`
+   * (or a step's own provider), else the id's prefix (`bedrock/...`). A `provider` name token-tariff
+   * doesn't know counts as another provider. With `batch`, a service tier from `providerMetadata` isn't read.
    */
   batch?: boolean;
 }
@@ -291,7 +294,10 @@ export interface StepLike {
 export type StepsInput = { readonly steps: readonly StepLike[] } | readonly StepLike[] | StepLike;
 
 export interface StepsCostOptions extends CatalogOptions, ModeOptions {
-  /** Model to price a step with when the step itself doesn't name one the catalog knows (AI SDK 4 and 5 streams). */
+  /**
+   * Model to price a step with when the step itself doesn't name one the catalog knows (AI SDK 4 and 5 streams).
+   * With `batch`, a provider prefix here (`bedrock/...`) counts as the provider when the step names none.
+   */
   modelId?: string;
   /**
    * Provider that served the steps, for AI SDK 4 and 5 steps, which don't name one (say "amazon-bedrock").

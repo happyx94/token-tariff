@@ -165,3 +165,116 @@ test("bundled data: a real OpenAI model costs half in a batch", () => {
   const b = bundled.estimateCost({ modelId: id, usage, batch: true });
   close(b.totalUSD, list.totalUSD / 2);
 });
+
+// azure, amazon-bedrock and google-vertex are known here but don't list gpt-x, claude-x or gemini-x, so lookups
+// fall back to the first-party entry.
+function listAll(c) {
+  return Object.values(c.providers).flatMap((models) => Object.values(models));
+}
+const routed = createCatalog([
+  ...listAll(catalog),
+  { provider: "azure", model: "other", limits: {}, pricing: { input: 1, output: 1 } },
+  { provider: "amazon-bedrock", model: "other", limits: {}, pricing: { input: 1, output: 1 } },
+  { provider: "google-vertex", model: "other", limits: {}, pricing: { input: 1, output: 1 } },
+  { provider: "vercel", model: "openai/gpt-x", limits: {}, pricing: { input: 2, output: 10 } },
+]);
+const rt = createTariff(routed);
+const usage = { input: M };
+
+test("an id that names another provider and falls back to the first-party entry isn't batch priced", () => {
+  assert.equal(rt.getModel("azure:gpt-x")?.provider, "openai");
+  assert.deepEqual(rt.estimateCost({ modelId: "azure:gpt-x", usage, batch: true }), { batch: true });
+  assert.deepEqual(rt.estimateCost({ modelId: "bedrock/claude-x", usage, batch: true }), { batch: true });
+  assert.deepEqual(rt.estimateCost({ modelId: "vertex/gemini-x", usage, batch: true }), { batch: true });
+  assert.deepEqual(rt.estimateCost({ modelId: "azure:gpt-x", usage, batch: true, serviceTier: "flex" }), {
+    mode: "flex",
+    batch: true,
+  });
+  assert.deepEqual(rt.getUsage({ modelId: "bedrock/claude-x", usage, batch: true }).costUSD, { batch: true });
+  assert.equal(rt.getTokenCosts({ modelId: "bedrock/claude-x", usage, batch: true }).totalUSD, undefined);
+  // Without batch the fallback still gets the list price.
+  close(rt.estimateCost({ modelId: "azure:gpt-x", usage }).totalUSD, 2);
+  close(rt.estimateCost({ modelId: "gpt-x", provider: "azure", usage }).totalUSD, 2);
+});
+
+test("the provider option counts as the provider the call ran on", () => {
+  assert.deepEqual(rt.estimateCost({ modelId: "gpt-x", provider: "azure", usage, batch: true }), { batch: true });
+  assert.deepEqual(rt.estimateCost({ modelId: "claude-x", provider: "bedrock.converse", usage, batch: true }), { batch: true });
+  // Also when the catalog doesn't list the provider at all.
+  assert.deepEqual(t.estimateCost({ modelId: "gpt-x", provider: "azure", usage, batch: true }), { batch: true });
+  assert.deepEqual(t.estimateCost({ modelId: "claude-x", provider: "aws-bedrock", usage, batch: true }), { batch: true });
+  // A provider name we don't know could be a proxy with its own prices, so no guess either.
+  assert.deepEqual(rt.estimateCost({ modelId: "gpt-x", provider: "my-proxy", usage, batch: true }), { batch: true });
+  // AI SDK provider strings and aliases for the first party still get the batch price.
+  close(rt.estimateCost({ modelId: "gpt-x", provider: "openai.responses", usage, batch: true }).totalUSD, 1);
+  close(rt.estimateCost({ modelId: "gemini-x", provider: "google.generative-ai", usage, batch: true }).totalUSD, 0.75);
+  close(rt.estimateCost({ modelId: "gemini-x", provider: "gemini", usage, batch: true }).totalUSD, 0.75);
+  close(rt.estimateCost({ modelId: "claude-x", provider: "anthropic.messages", usage, batch: true }).totalUSD, 2);
+});
+
+test("a bare Vertex snapshot id isn't priced as the first party", () => {
+  assert.equal(rt.getModel("claude-x@20260101")?.provider, "anthropic");
+  assert.deepEqual(rt.estimateCost({ modelId: "claude-x@20260101", usage, batch: true }), { batch: true });
+});
+
+test("steps that ran on another provider aren't batch priced", () => {
+  const steps = [
+    { usage: { inputTokens: M, outputTokens: 0 }, model: { provider: "azure.chat", modelId: "prod-deploy" } },
+    { usage: { inputTokens: M, outputTokens: 0 }, model: { provider: "openai.responses", modelId: "gpt-x" } },
+  ];
+  const r = rt.estimateStepsCost(steps, { modelId: "gpt-x", batch: true });
+  assert.equal(r.steps[0].totalUSD, undefined);
+  assert.equal(r.steps[0].batch, true);
+  close(r.steps[1].totalUSD, 1);
+  assert.deepEqual(r.unpriced, [r.steps[0].step]);
+});
+
+test("steps read the provider from a model id prefix", () => {
+  const step = (model, response) => ({ usage: { inputTokens: M, outputTokens: 0 }, ...(model ? { model } : {}), ...(response ? { response } : {}) });
+  // AI SDK 6 step with no provider but a prefixed id.
+  assert.equal(rt.estimateStepsCost([step({ modelId: "bedrock/claude-x" })], { batch: true }).totalUSD, undefined);
+  // AI SDK 4/5 step with only a response id, and the prefix on the fallback id.
+  assert.equal(rt.estimateStepsCost([step(undefined, { modelId: "gemini-x" })], { modelId: "vertex/gemini-x", batch: true }).totalUSD, undefined);
+  assert.equal(rt.estimateStepsCost([step(undefined, {})], { modelId: "bedrock/claude-x", batch: true }).totalUSD, undefined);
+  const tracker = rt.createStepCostTracker({ modelId: "vertex/gemini-x", batch: true });
+  tracker.add(step(undefined, { modelId: "gemini-x" }));
+  assert.equal(tracker.total().totalUSD, undefined);
+  // First-party prefixes keep the batch price.
+  close(rt.estimateStepsCost([step({ modelId: "openai/gpt-x" })], { batch: true }).totalUSD, 1);
+});
+
+test("an AI Gateway route decides which provider served a batch call", () => {
+  const route = (finalProvider, model) => ({ gateway: { routing: { finalProvider, resolvedProviderApiModelId: model } } });
+  // Routed to OpenAI: priced as OpenAI whether or not the gateway lists the model.
+  const a = rt.estimateCost({ modelId: "openai/gpt-x", provider: "gateway", usage, batch: true, providerMetadata: route("openai", "gpt-x") });
+  close(a.totalUSD, 1);
+  const b = rt.estimateCost({ modelId: "openai/gpt-x-new", provider: "gateway", usage, batch: true, providerMetadata: route("openai", "gpt-x-new") });
+  assert.equal(b.totalUSD, undefined);
+  const c = rt.estimateCost({ modelId: "gpt-x", provider: "gateway", usage, batch: true, providerMetadata: route("openai", "gpt-x") });
+  close(c.totalUSD, 1);
+  // Routed to Bedrock with a model id the catalog doesn't have: no total, not the first-party batch price.
+  const d = rt.estimateCost({ modelId: "anthropic/claude-x", usage, batch: true, providerMetadata: route("bedrock", "us.claude-x-v1:0") });
+  assert.deepEqual(d, { batch: true });
+});
+
+test("a gateway's reported cost survives the collapse", () => {
+  const providerMetadata = { gateway: { cost: "1.23" } };
+  const r = rt.estimateCost({ modelId: "bedrock/claude-x", usage, batch: true, providerMetadata });
+  assert.equal(r.totalUSD, undefined);
+  assert.equal(r.batch, true);
+  assert.equal(r.reported?.totalUSD, 1.23);
+});
+
+test("bundled data: Bedrock and Vertex ids that fall back to the first party give no total", () => {
+  const bedrock = bundled
+    .listModels("anthropic")
+    .map((x) => `bedrock/${x.model}`)
+    .find((x) => bundled.getModel(x)?.provider === "anthropic" && bundled.getModel(x)?.pricing?.input);
+  assert.ok(bedrock);
+  assert.deepEqual(bundled.estimateCost({ modelId: bedrock, usage, batch: true }), { batch: true });
+  const vertex = bundled
+    .listModels("google")
+    .map((x) => `vertex/${x.model}`)
+    .find((x) => bundled.getModel(x)?.provider === "google" && bundled.getModel(x)?.pricing?.input);
+  if (vertex) assert.deepEqual(bundled.estimateCost({ modelId: vertex, usage, batch: true }), { batch: true });
+});
