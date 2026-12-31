@@ -210,7 +210,7 @@ test("getUsage, getTokenCosts and steps take batch", () => {
 test("costFor and BATCH_FACTORS in core", () => {
   const m = catalog.providers.openai["gpt-x"];
   close(costFor(m, { input: M }, { batch: true }).totalUSD, 1);
-  assert.deepEqual(Object.keys(BATCH_FACTORS).sort(), ["anthropic", "google", "openai"]);
+  assert.deepEqual(Object.keys(BATCH_FACTORS).sort(), ["anthropic", "google", "mistral", "openai"]);
   assert.equal(BATCH_FACTORS.openai, 0.5);
 });
 
@@ -334,4 +334,65 @@ test("bundled data: Bedrock and Vertex ids that fall back to the first party giv
     .map((x) => `vertex/${x.model}`)
     .find((x) => bundled.getModel(x)?.provider === "google" && bundled.getModel(x)?.pricing?.input);
   if (vertex) assert.deepEqual(bundled.estimateCost({ modelId: vertex, usage, batch: true }), { batch: true });
+});
+
+test("Mistral: every price halved, cache reads included", () => {
+  const m = { provider: "mistral", model: "mistral-x", limits: {}, pricing: { input: 0.7, output: 2.1, cacheRead: 0.07 } };
+  const r = costFor(m, { input: M, output: M, cacheReads: M }, { batch: true });
+  close(r.inputUSD, 0.35);
+  close(r.outputUSD, 1.05);
+  close(r.cacheReadUSD, 0.035);
+  close(r.totalUSD, 1.435);
+  assert.equal(r.batch, true);
+  assert.equal(BATCH_FACTORS.mistral, 0.5);
+});
+
+test("Vertex: Gemini text models halved, with Google's cache rules", () => {
+  const pricing = { input: 1.5, output: 9, cacheRead: 0.15, inputAudio: 3 };
+  const at = (model) => ({ provider: "google-vertex", model, limits: {}, pricing });
+  const usage = { input: M, output: M, cacheReads: M };
+  const r = costFor(at("gemini-3.5-flash"), usage, { batch: true });
+  close(r.inputUSD, 0.75);
+  close(r.outputUSD, 4.5);
+  close(r.cacheReadUSD, 0.075);
+  assert.equal(r.batch, true);
+  // Gemini 2.x: the cache discount wins, no stacking, past the long-context tier too.
+  close(costFor(at("gemini-2.5-flash"), usage, { batch: true }).cacheReadUSD, 0.15);
+  const tiered = { provider: "google-vertex", model: "gemini-2.5-pro", limits: {}, pricing: { input: 1.25, output: 10, cacheRead: 0.125, tiers: [{ above: 200_000, input: 2.5, output: 15, cacheRead: 0.25 }] } };
+  const long = costFor(tiered, { input: 300_000, cacheReads: 100_000 }, { batch: true });
+  close(long.inputUSD, (300_000 * 2.5 * 0.5) / M);
+  close(long.cacheReadUSD, (100_000 * 0.25) / M);
+  // Vertex doesn't say for these: no total with cache reads, priced without them.
+  assert.deepEqual(costFor(at("gemini-3.1-pro-preview"), usage, { batch: true }), { batch: true });
+  close(costFor(at("gemini-3.1-pro-preview"), { input: M, output: M }, { batch: true }).totalUSD, 5.25);
+  // No batch price for cache writes on Vertex.
+  assert.deepEqual(costFor(at("gemini-3.5-flash"), { input: M, cacheWrites: M }, { batch: true }), { batch: true });
+  // Audio input halved too.
+  close(costFor(at("gemini-3.5-flash"), { input: M, inputAudio: M }, { batch: true }).inputAudioUSD, 1.5);
+  assert.equal(BATCH_FACTORS["google-vertex"], undefined);
+});
+
+test("Vertex: Claude, image, embedding and partner models aren't batch priced", () => {
+  const pricing = { input: 1, output: 2 };
+  for (const model of ["claude-sonnet-5-6@default", "gemini-3.1-flash-image", "gemini-embedding-001", "gemini-nano-banana-2.1", "meta/llama-4-scout-17b-16e-instruct-maas", "mistral-medium-3"]) {
+    assert.deepEqual(costFor({ provider: "google-vertex", model, limits: {}, pricing }, { input: M }, { batch: true }), { batch: true }, model);
+  }
+  assert.deepEqual(costFor({ provider: "google-vertex-anthropic", model: "claude-x", limits: {}, pricing }, { input: M }, { batch: true }), { batch: true });
+  assert.deepEqual(costFor({ provider: "amazon-bedrock", model: "mistral.x", limits: {}, pricing }, { input: M }, { batch: true }), { batch: true });
+});
+
+test("bundled data: Mistral and Vertex Gemini cost half in a batch", () => {
+  const usage = { input: M, output: M };
+  const ids = [
+    ...bundled.listModels({ provider: "mistral" }).map((x) => `mistral:${x.model}`),
+    ...bundled.listModels({ provider: "google-vertex" }).filter((x) => /^gemini-3\.5-flash$|^gemini-4-/.test(x.model)).map((x) => `vertex:${x.model}`),
+  ];
+  let priced = 0;
+  for (const id of ids) {
+    const list = bundled.estimateCost({ modelId: id, usage });
+    if (list.totalUSD === undefined) continue;
+    close(bundled.estimateCost({ modelId: id, usage, batch: true }).totalUSD, list.totalUSD / 2);
+    priced++;
+  }
+  assert.ok(priced > 0);
 });

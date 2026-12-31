@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.11.4
+
+- Batch pricing for Mistral and for Gemini on Vertex. Mistral's batch docs and FAQ (read 2026-12-31) say batch requests get 50% off on every model, so Mistral batch calls are now halved, cache reads included. Google's Vertex batch docs and pricing page (read 2026-12-31) give Gemini batch inference a 50% discount, with cache and batch discounts stacking on Gemini 3 and later and not on Gemini 2.5. Gemini text models on `google-vertex` now get the same batch prices as Gemini's own API. Two cases Vertex's docs don't price still give `{ batch: true }` and no total: a batch call with cache writes (Vertex lists no batch cache write price), and cache reads on `gemini-3-flash-preview`, `gemini-3.1-pro-preview` (and `-customtools`) and `gemini-pro-latest`. Image, embedding and partner models on Vertex aren't batch priced here. Claude on Vertex and Bedrock still give no total too: Vertex's Claude batch prices aren't a flat half on every model, and Bedrock's batch support varies by model. `BATCH_FACTORS` gains `mistral`.
+
 ## 0.11.3
 
 - Fix: batch cache reads on some Gemini models were halved, but Google bills them at the standard cache price there. Google's pricing page lists the batch cache price as the same as standard for `gemini-3.1-pro-preview` (and `-customtools`), `gemini-3-flash-preview` and `gemini-2.5-flash-lite`, and Google's batch docs say the two discounts don't stack on Gemini 2.x. `gemini-pro-latest` follows 3.1 Pro Preview. Those now keep the full cache price in a batch; input, output and audio are still halved. A model with no cache price listed still gets half the input price for cache reads. Calls without `batch` are priced as before.

@@ -289,10 +289,12 @@ export function resolveMode(
 /**
  * Batch API price factor by provider id, from each provider's pricing docs. OpenAI, Anthropic and
  * Google bill every token in a batch at half the standard price, cache reads and writes included,
- * except cache reads on the Gemini models in `batchCacheReadFactor`.
+ * except cache reads on the Gemini models in `batchCacheReadFactor`. Mistral gives batch requests 50%
+ * off on every model. Gemini on Vertex (`google-vertex`) is halved too but isn't listed here, since
+ * that provider also serves models with other batch prices; see `batchFactor`.
  */
 export const BATCH_FACTORS: Readonly<Record<string, number>> = Object.freeze(
-  Object.assign(Object.create(null) as Record<string, number>, { openai: 0.5, anthropic: 0.5, google: 0.5 }),
+  Object.assign(Object.create(null) as Record<string, number>, { openai: 0.5, anthropic: 0.5, google: 0.5, mistral: 0.5 }),
 );
 
 /**
@@ -308,11 +310,36 @@ const GEMINI_BATCH_FULL_CACHE = new Set([
   "gemini-pro-latest",
 ]);
 
-/** Batch factor for cache reads: the provider's factor, or 1 where the discounts don't stack. */
-function batchCacheReadFactor(model: Pick<ModelInfo, "provider" | "model">, factor: number): number {
-  if (model.provider !== "google") return factor;
-  const id = model.model.trim().toLowerCase().replace(/^models\//, "");
-  return /^gemini-2([.-]|$)/.test(id) || GEMINI_BATCH_FULL_CACHE.has(id) ? 1 : factor;
+const geminiId = (model: string) => model.trim().toLowerCase().replace(/^models\//, "");
+
+/**
+ * A Gemini text model on Vertex, which Google bills at half price in batch mode. Image, embedding and
+ * partner models on Vertex (Claude, Llama, Mistral and others) have their own batch prices, or none.
+ */
+function vertexGeminiText(model: Pick<ModelInfo, "provider" | "model">): boolean {
+  if (model.provider !== "google-vertex") return false;
+  const id = geminiId(model.model);
+  return /^gemini-/.test(id) && !/(image|embedding|banana|live|tts|transcribe)/.test(id);
+}
+
+/** The batch factor for a model, or undefined when token-tariff has no batch price for it. */
+function batchFactor(model: Pick<ModelInfo, "provider" | "model">): number | undefined {
+  if (Object.prototype.hasOwnProperty.call(BATCH_FACTORS, model.provider)) return BATCH_FACTORS[model.provider];
+  return vertexGeminiText(model) ? 0.5 : undefined;
+}
+
+/**
+ * Batch factor for cache reads: the provider's factor, or 1 where the discounts don't stack. Undefined
+ * where the docs don't say: Vertex only says the discounts stack on Gemini 3 and later "for supported
+ * models", so the models Google's own API lists as not stacking get no batch cache price there.
+ */
+function batchCacheReadFactor(model: Pick<ModelInfo, "provider" | "model">, factor: number): number | undefined {
+  const vertex = vertexGeminiText(model);
+  if (model.provider !== "google" && !vertex) return factor;
+  const id = geminiId(model.model);
+  if (/^gemini-2([.-]|$)/.test(id)) return 1;
+  if (GEMINI_BATCH_FULL_CACHE.has(id)) return vertex ? undefined : 1;
+  return factor;
 }
 
 /** A mode or a non-standard service tier was asked for. */
@@ -352,17 +379,18 @@ function scaleTier(t: PriceTier, base: Pricing, mode: Pricing): PriceTier {
  * models.dev lists one price per mode, so past a long-context threshold each mode price is raised
  * by the same factor as the model's own tier. A mode listed with no price gives `{ mode }` and no cost.
  *
- * `opts.batch` prices a batch API call with the model provider's factor in `BATCH_FACTORS`. A provider
- * with no factor, or a batch call that also asks for a mode or service tier, gives `{ batch: true }`
- * (plus `mode` when it resolved) and no cost.
+ * `opts.batch` prices a batch API call with the model provider's factor in `BATCH_FACTORS` (or half price
+ * for Gemini on Vertex). A provider with no factor, or a batch call that also asks for a mode or service
+ * tier, gives `{ batch: true }` (plus `mode` when it resolved) and no cost. So does a Vertex batch call
+ * with cache writes, since Vertex lists no batch cache write price.
  */
 export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: ModeOptions): CostBreakdown {
   const m = resolveMode(model, opts);
   if (opts?.batch === true && (model?.pricing || m?.mode.pricing)) {
-    const known = model !== undefined && Object.prototype.hasOwnProperty.call(BATCH_FACTORS, model.provider);
+    const known = model !== undefined && batchFactor(model) !== undefined;
     if (!known || asksForTier(opts)) return m ? { mode: m.name, batch: true } : { batch: true };
   }
-  const batch = opts?.batch === true && model ? BATCH_FACTORS[model.provider] : undefined;
+  const batch = opts?.batch === true && model ? batchFactor(model) : undefined;
   if (m && !m.mode.pricing) return { mode: m.name };
   const base = model?.pricing;
   const p = m ? m.mode.pricing : base;
@@ -417,7 +445,10 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
     res.reasoningUSD = cut(res.reasoningUSD);
     // With no cache price listed, cache reads cost the input price, so they get the batch cut like input.
     const cacheK = model && cacheReadListed ? batchCacheReadFactor(model, k) : k;
-    res.cacheReadUSD = res.cacheReadUSD === undefined ? undefined : res.cacheReadUSD * cacheK;
+    // Vertex lists no batch cache write price, and doesn't say whether cache reads stack on some models: no total.
+    const vertexWrites = model !== undefined && vertexGeminiText(model) && b.cacheWrite > 0;
+    if ((cacheK === undefined && b.cacheRead > 0) || vertexWrites) return { batch: true };
+    res.cacheReadUSD = res.cacheReadUSD === undefined ? undefined : res.cacheReadUSD * (cacheK ?? k);
     res.cacheWriteUSD = cut(res.cacheWriteUSD);
   }
   const parts = [res.inputUSD, res.outputUSD, res.reasoningUSD, res.cacheReadUSD, res.cacheWriteUSD].filter(
