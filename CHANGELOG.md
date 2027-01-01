@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## Unreleased
+
+- Fix: raw xAI chat completions usage lost output tokens. xAI counts reasoning apart from `completion_tokens` and adds both into `total_tokens`, but token-tariff took the reasoning out of `completion_tokens` as it does for OpenAI. The example in xAI's API reference (9 completion, 94 reasoning) came out as 94 output tokens instead of 103. Reasoning is now added when `total_tokens` is the sum of prompt, completion and reasoning. Usage from the AI SDK and xAI's Responses API is read as before. (#4, thanks @am2rican5)
+
 ## 0.11.4
 
 - Batch pricing for Mistral and for Gemini on Vertex. Mistral's batch docs and FAQ (read 2026-12-31) say batch requests get 50% off on every model, so Mistral batch calls are now halved, cache reads included. Google's Vertex batch docs and pricing page (read 2026-12-31) give Gemini batch inference a 50% discount, with cache and batch discounts stacking on Gemini 3 and later and not on Gemini 2.5. Gemini text models on `google-vertex` now get the same batch prices as Gemini's own API. Two cases Vertex's docs don't price still give `{ batch: true }` and no total: a batch call with cache writes (Vertex lists no batch cache write price), and cache reads on `gemini-3-flash-preview`, `gemini-3.1-pro-preview` (and `-customtools`) and `gemini-pro-latest`. Image, embedding and partner models on Vertex aren't batch priced here. Claude on Vertex and Bedrock still give no total too: Vertex's Claude batch prices aren't a flat half on every model, and Bedrock's batch support varies by model. `BATCH_FACTORS` gains `mistral`.

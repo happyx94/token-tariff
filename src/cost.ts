@@ -90,7 +90,10 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
     setLong(b, "cacheWrite12h", w12h);
     b.input = Math.max(0, prompt - b.cacheRead - b.cacheWrite);
     b.reasoning = num(cd.reasoning_tokens) ?? 0;
-    b.output = Math.max(0, (num(u.completion_tokens) ?? 0) - b.reasoning);
+    const completion = num(u.completion_tokens) ?? 0;
+    // xAI counts reasoning apart from completion_tokens, and total_tokens then adds up all three.
+    const separate = num(u.total_tokens) === prompt + completion + b.reasoning;
+    b.output = separate ? completion : Math.max(0, completion - b.reasoning);
     // gpt-audio and other audio models: audio_tokens are part of prompt_tokens and completion_tokens.
     // Chat usage doesn't say whether cached tokens were audio, so the audio is taken as uncached
     // (capped at the uncached input). That can overstate the cost when audio was cached.
