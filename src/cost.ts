@@ -130,17 +130,20 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
   }
 
   // OpenAI responses API: input_tokens includes cache reads and writes, output_tokens includes reasoning.
-  // Anthropic usage can carry output_tokens_details too (thinking_tokens), so its cache fields win.
+  // Alibaba's DashScope API counts the same way, but puts the cache counts in prompt_tokens_details.
+  // Anthropic usage can carry output_tokens_details too (thinking_tokens), and prompt_tokens_details on
+  // Alibaba's Anthropic-compatible API, so its cache fields win.
   const anthropicCache = has(u, "cache_creation_input_tokens", "cache_read_input_tokens", "cache_creation");
-  if (has(u, "input_tokens_details") || (has(u, "output_tokens_details") && !anthropicCache)) {
+  if (has(u, "input_tokens_details") || (has(u, "output_tokens_details", "prompt_tokens_details") && !anthropicCache)) {
     const inD = obj(u.input_tokens_details);
+    const pd = obj(u.prompt_tokens_details);
     const outD = obj(u.output_tokens_details);
     const wD = obj(inD.cache_write_tokens_details);
-    b.cacheRead = num(inD.cached_tokens) ?? 0;
+    b.cacheRead = num(inD.cached_tokens) ?? num(pd.cached_tokens) ?? 0;
     // ttl_30m_tokens and ttl_12h_tokens don't overlap and add up to cache_write_tokens.
     const w30m = num(wD.ttl_30m_tokens) ?? 0;
     const w12h = num(wD.ttl_12h_tokens) ?? 0;
-    b.cacheWrite = Math.max(num(inD.cache_write_tokens) ?? 0, w30m + w12h);
+    b.cacheWrite = Math.max(num(inD.cache_write_tokens) ?? num(pd.cache_creation_input_tokens) ?? 0, w30m + w12h);
     setLong(b, "cacheWrite12h", w12h);
     b.input = Math.max(0, (num(u.input_tokens) ?? 0) - b.cacheRead - b.cacheWrite);
     b.reasoning = num(outD.reasoning_tokens) ?? 0;

@@ -128,6 +128,35 @@ test("OpenAI responses usage", () => {
   assert.deepEqual(b, { input: 750, output: 100, reasoning: 500, cacheRead: 250, cacheWrite: 0 });
 });
 
+test("DashScope usage: cache counts in prompt_tokens_details are part of input_tokens", () => {
+  // Example response in Alibaba's context cache docs.
+  const image = {
+    input_tokens: 1062,
+    output_tokens: 23,
+    total_tokens: 1085,
+    input_tokens_details: { text_tokens: 36, image_tokens: 1026 },
+    output_tokens_details: { reasoning_tokens: 19 },
+    image_tokens: 1026,
+    prompt_tokens_details: { cached_tokens: 1024 },
+  };
+  assert.deepEqual(toBuckets(image), { input: 38, output: 4, reasoning: 19, cacheRead: 1024, cacheWrite: 0 });
+  // The other details are optional. Input counts from the explicit cache example: a write, then a read.
+  const text = { input_tokens: 1808, output_tokens: 3, total_tokens: 1811 };
+  const write = { ...text, prompt_tokens_details: { cached_tokens: 0, cache_creation_input_tokens: 1779 } };
+  const read = { ...text, prompt_tokens_details: { cached_tokens: 1779, cache_creation_input_tokens: 0 } };
+  assert.deepEqual(toBuckets(write), { input: 29, output: 3, reasoning: 0, cacheRead: 0, cacheWrite: 1779 });
+  assert.deepEqual(toBuckets(read), { input: 29, output: 3, reasoning: 0, cacheRead: 1779, cacheWrite: 0 });
+  // Alibaba's Anthropic-compatible API repeats the reads there, and its input_tokens leaves them out.
+  const anthropic = {
+    input_tokens: 38,
+    output_tokens: 37,
+    cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 1024,
+    prompt_tokens_details: { cached_tokens: 1024 },
+  };
+  assert.deepEqual(toBuckets(anthropic), { input: 38, output: 37, reasoning: 0, cacheRead: 1024, cacheWrite: 0 });
+});
+
 test("Anthropic usage: cache tokens are separate from input_tokens", () => {
   const b = toBuckets({ input_tokens: 50, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 70 });
   assert.deepEqual(b, { input: 50, output: 70, reasoning: 0, cacheRead: 1000, cacheWrite: 200 });
