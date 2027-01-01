@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## Unreleased
+
+- Fix: cached tokens in Alibaba DashScope usage were billed at the full input price. DashScope puts its cache reads and writes in `prompt_tokens_details` (`cached_tokens`, `cache_creation_input_tokens`), next to an `input_tokens` that includes both, and token-tariff didn't read them there. The example in Alibaba's context cache docs (1,062 input, 1,024 of them cached) came out as 1,062 uncached input tokens instead of 38. Usage from Alibaba's OpenAI- and Anthropic-compatible APIs is read as before.
+
 ## 0.11.4
 
 - Batch pricing for Mistral and for Gemini on Vertex. Mistral's batch docs and FAQ (read 2026-12-31) say batch requests get 50% off on every model, so Mistral batch calls are now halved, cache reads included. Google's Vertex batch docs and pricing page (read 2026-12-31) give Gemini batch inference a 50% discount, with cache and batch discounts stacking on Gemini 3 and later and not on Gemini 2.5. Gemini text models on `google-vertex` now get the same batch prices as Gemini's own API. Two cases Vertex's docs don't price still give `{ batch: true }` and no total: a batch call with cache writes (Vertex lists no batch cache write price), and cache reads on `gemini-3-flash-preview`, `gemini-3.1-pro-preview` (and `-customtools`) and `gemini-pro-latest`. Image, embedding and partner models on Vertex aren't batch priced here. Claude on Vertex and Bedrock still give no total too: Vertex's Claude batch prices aren't a flat half on every model, and Bedrock's batch support varies by model. `BATCH_FACTORS` gains `mistral`.
