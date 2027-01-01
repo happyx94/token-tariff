@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## Unreleased
+
+- Batch pricing for Groq and xAI. Groq's batch docs (read 2027-01-01) give batch jobs a 50% discount and say it doesn't stack with prompt caching: every batch token is billed at half the standard rate regardless of cache status. So Groq batch calls are halved, and cache reads in a batch cost half the input price. xAI's pricing page (updated 2026-12-17) takes 20% off every token type on `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20-multi-agent-0309`, `grok-4.20-0309-reasoning` and `grok-4.20-0309-non-reasoning`, and says other models have no batch discount. Those models now get 80% of the list price in a batch, long-context rates included; other xAI models still give `{ batch: true }` and no total. `BATCH_FACTORS` gains `groq`, and the xAI list is exported as `XAI_BATCH_MODELS`.
+
 ## 0.11.8
 
 - Fix: Mistral audio input was still undercounted when the usage came from the AI SDK. `@ai-sdk/mistral` sets `inputTokens` to Mistral's `prompt_tokens`, which does not count audio, and passes Mistral's own usage through as `usage.raw`. token-tariff took the audio split from `raw` but capped it at the SDK input, so the 0.11.7 example (50 prompt tokens, 20 cached, 800 audio) still came out as 30 audio tokens through the SDK. When `raw` holds more input than the SDK total and the difference is audio, that audio is now added to the input. Other AI SDK providers are read as before.

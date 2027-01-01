@@ -311,12 +311,35 @@ export function resolveMode(
  * Batch API price factor by provider id, from each provider's pricing docs. OpenAI, Anthropic and
  * Google bill every token in a batch at half the standard price, cache reads and writes included,
  * except cache reads on the Gemini models in `batchCacheReadFactor`. Mistral gives batch requests 50%
- * off on every model. Gemini on Vertex (`google-vertex`) is halved too but isn't listed here, since
- * that provider also serves models with other batch prices; see `batchFactor`.
+ * off on every model. Groq bills every batch token at half the standard price, and its cache discount
+ * doesn't stack, so a cached token in a batch costs half the input price. Gemini on Vertex
+ * (`google-vertex`) is halved too, and xAI takes 20% off the models in `XAI_BATCH_MODELS`; neither is
+ * listed here, since both also serve models with other batch prices or none; see `batchFactor`.
  */
 export const BATCH_FACTORS: Readonly<Record<string, number>> = Object.freeze(
-  Object.assign(Object.create(null) as Record<string, number>, { openai: 0.5, anthropic: 0.5, google: 0.5, mistral: 0.5 }),
+  Object.assign(Object.create(null) as Record<string, number>, {
+    openai: 0.5,
+    anthropic: 0.5,
+    google: 0.5,
+    mistral: 0.5,
+    groq: 0.5,
+  }),
 );
+
+/**
+ * xAI models with a batch discount: 20% off every token type, cached and reasoning tokens included.
+ * xAI's pricing page says models not on its list have no batch discount, so any other xAI model gets
+ * `{ batch: true }` and no total.
+ */
+export const XAI_BATCH_MODELS: ReadonlySet<string> = new Set([
+  "grok-4.7",
+  "grok-4.6",
+  "grok-4.5",
+  "grok-4.3",
+  "grok-4.20-multi-agent-0309",
+  "grok-4.20-0309-reasoning",
+  "grok-4.20-0309-non-reasoning",
+]);
 
 /**
  * Gemini models whose batch cache reads cost the standard cache price: the batch and cache discounts
@@ -346,6 +369,7 @@ function vertexGeminiText(model: Pick<ModelInfo, "provider" | "model">): boolean
 /** The batch factor for a model, or undefined when token-tariff has no batch price for it. */
 function batchFactor(model: Pick<ModelInfo, "provider" | "model">): number | undefined {
   if (Object.prototype.hasOwnProperty.call(BATCH_FACTORS, model.provider)) return BATCH_FACTORS[model.provider];
+  if (model.provider === "xai") return XAI_BATCH_MODELS.has(model.model.trim().toLowerCase()) ? 0.8 : undefined;
   return vertexGeminiText(model) ? 0.5 : undefined;
 }
 
@@ -401,7 +425,7 @@ function scaleTier(t: PriceTier, base: Pricing, mode: Pricing): PriceTier {
  * by the same factor as the model's own tier. A mode listed with no price gives `{ mode }` and no cost.
  *
  * `opts.batch` prices a batch API call with the model provider's factor in `BATCH_FACTORS` (or half price
- * for Gemini on Vertex). A provider with no factor, or a batch call that also asks for a mode or service
+ * for Gemini on Vertex, 20% off for the xAI models in `XAI_BATCH_MODELS`). A provider with no factor, or a batch call that also asks for a mode or service
  * tier, gives `{ batch: true }` (plus `mode` when it resolved) and no cost. So does a Vertex batch call
  * with cache writes, since Vertex lists no batch cache write price.
  */
@@ -470,6 +494,8 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
     const vertexWrites = model !== undefined && vertexGeminiText(model) && b.cacheWrite > 0;
     if ((cacheK === undefined && b.cacheRead > 0) || vertexWrites) return { batch: true };
     res.cacheReadUSD = res.cacheReadUSD === undefined ? undefined : res.cacheReadUSD * (cacheK ?? k);
+    // Groq: "All batch tokens are billed at the 50% batch rate regardless of cache status."
+    if (model?.provider === "groq") res.cacheReadUSD = cut(part(b.cacheRead, input));
     res.cacheWriteUSD = cut(res.cacheWriteUSD);
   }
   const parts = [res.inputUSD, res.outputUSD, res.reasoningUSD, res.cacheReadUSD, res.cacheWriteUSD].filter(

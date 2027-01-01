@@ -98,7 +98,7 @@ The object forms of `estimateCost`, `getUsage` and `getTokenCosts`, plus `estima
 
 ### Batch API calls
 
-OpenAI's Batch API, Anthropic's Message Batches, Gemini's Batch Mode, Mistral's Batch API and Gemini batch inference on Vertex bill half the list price. Pass `batch: true` for those calls:
+OpenAI's Batch API, Anthropic's Message Batches, Gemini's Batch Mode, Mistral's and Groq's Batch APIs and Gemini batch inference on Vertex bill half the list price, and xAI's Batch API takes 20% off some Grok models. Pass `batch: true` for those calls:
 
 ```ts
 estimateCost({ modelId: "anthropic:claude-sonnet-5-5", usage: msg.usage, batch: true });
@@ -107,12 +107,14 @@ estimateStepsCost(steps, { batch: true });
 
 - OpenAI, Anthropic and Google bill every token in a batch at half the standard price: input, output (thinking included), audio, cache reads and writes, and long-context prices.
 - Mistral gives batch requests 50% off on every model, so token-tariff halves every Mistral price, cache reads included.
+- Groq bills every batch token at half the standard price, and its cache discount doesn't stack with batch: a cached token in a batch costs half the input price, not half the cache price.
+- xAI takes 20% off every token type (cached and reasoning included) on `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3` and the `grok-4.20-0309` models, long-context rates too. Other xAI models have no batch discount, so they give `{ batch: true }` with no total. The list is `XAI_BATCH_MODELS`.
 - One exception: on Gemini 2.x, `gemini-3-flash-preview` and `gemini-3.1-pro-preview` (and `gemini-pro-latest`), cache reads in a batch cost the standard cache price, since Google doesn't stack the two discounts there. Gemini 3.1 Flash-Lite, 3.5 Flash-Lite, 3.6/3.8 Flash and Gemini 4 halve cache reads too.
 - Gemini text models on Vertex (`google-vertex`) follow the same rules as Gemini's own API, with two gaps where Vertex's docs don't give a price: a batch call with cache writes (Vertex lists no batch cache write price), and cache reads on `gemini-3-flash-preview`, `gemini-3.1-pro-preview`, `gemini-3.1-pro-preview-customtools` and `gemini-pro-latest`. Those give `{ batch: true }` with no total. Claude, image, embedding and partner models on Vertex aren't batch priced here.
 - Other providers (Bedrock, Azure, OpenRouter and other hosts) run their own batch products with their own prices. For those you get `{ batch: true }` with no `totalUSD`, not a guess.
 - The provider a call ran on comes from the AI Gateway route in `providerMetadata` when there is one, else `provider` (or the step's own provider), else the id's prefix (`bedrock/claude-sonnet-4-6`, `vertex/gemini-2.5-pro`), so those get no total even when the model is only found under the first-party entry. So does an Azure deployment name looked up as `gpt-4o`, and a `provider` name token-tariff doesn't know. Gateway ids like `openai/gpt-4o` are priced as the first party.
 - Batch calls run at the standard tier, so a batch call that also asks for a mode or a non-standard service tier (`mode: "fast"`, `serviceTier: "flex"`) gives no total either. A service tier in `providerMetadata` isn't read when `batch` is set.
-- The result has `batch: true`. The factors are in `BATCH_FACTORS` from `token-tariff/core`.
+- The result has `batch: true`. The factors are in `BATCH_FACTORS` and `XAI_BATCH_MODELS` from `token-tariff/core`.
 
 ### Gateway costs (OpenRouter, AI Gateway)
 
@@ -274,7 +276,7 @@ About 40 KB gzipped for the main entry, most of it data. `token-tariff/core` is 
 Not covered:
 
 - Token counting. Use your provider's usage numbers or a tokenizer.
-- Batch pricing on providers other than OpenAI, Anthropic, Google and Mistral (Gemini on Vertex aside), service tiers models.dev doesn't list for a model, regional pricing, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
+- Batch pricing on providers other than OpenAI, Anthropic, Google, Mistral, Groq and xAI (Gemini on Vertex aside), service tiers models.dev doesn't list for a model, regional pricing, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
 - Prices are list prices from models.dev. They can lag a provider's page by a day or more.
 
 ## Data updates

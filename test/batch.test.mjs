@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCatalog, createTariff, costFor, BATCH_FACTORS } from "../dist/core.js";
+import { createCatalog, createTariff, costFor, BATCH_FACTORS, XAI_BATCH_MODELS } from "../dist/core.js";
 import * as bundled from "../dist/index.js";
 
 // Fixed prices so the math doesn't move when the bundled data refreshes.
@@ -210,7 +210,7 @@ test("getUsage, getTokenCosts and steps take batch", () => {
 test("costFor and BATCH_FACTORS in core", () => {
   const m = catalog.providers.openai["gpt-x"];
   close(costFor(m, { input: M }, { batch: true }).totalUSD, 1);
-  assert.deepEqual(Object.keys(BATCH_FACTORS).sort(), ["anthropic", "google", "mistral", "openai"]);
+  assert.deepEqual(Object.keys(BATCH_FACTORS).sort(), ["anthropic", "google", "groq", "mistral", "openai"]);
   assert.equal(BATCH_FACTORS.openai, 0.5);
 });
 
@@ -395,4 +395,52 @@ test("bundled data: Mistral and Vertex Gemini cost half in a batch", () => {
     priced++;
   }
   assert.ok(priced > 0);
+});
+
+test("Groq: half price, and cache reads pay the batch input rate since the discounts don't stack", () => {
+  const m = { provider: "groq", model: "openai/gpt-oss-120b", limits: {}, pricing: { input: 0.15, output: 0.6, cacheRead: 0.075 } };
+  const r = costFor(m, { input: M, output: M, cacheReads: M }, { batch: true });
+  close(r.inputUSD, 0.075);
+  close(r.outputUSD, 0.3);
+  // Groq: "All batch tokens are billed at the 50% batch rate regardless of cache status."
+  close(r.cacheReadUSD, 0.075);
+  close(r.totalUSD, 0.45);
+  assert.equal(r.batch, true);
+  assert.equal(BATCH_FACTORS.groq, 0.5);
+});
+
+test("xAI: 20% off the listed models, every token type; other xAI models give no total", () => {
+  const pricing = { input: 2, output: 6, cacheRead: 0.5, tiers: [{ above: 200_000, input: 4, output: 12, cacheRead: 1 }] };
+  const at = (model) => ({ provider: "xai", model, limits: {}, pricing });
+  const K = 100_000;
+  const r = costFor(at("grok-4.7"), { input: K, output: K, cacheReads: K, reasoningTokens: K }, { batch: true });
+  close(r.inputUSD, 0.16);
+  close(r.outputUSD, 0.48);
+  close(r.cacheReadUSD, 0.04);
+  close(r.reasoningUSD, 0.48);
+  assert.equal(r.batch, true);
+  // Past the long-context threshold the long-context rates get the same cut.
+  close(costFor(at("grok-4.3"), { input: 300_000 }, { batch: true }).inputUSD, (300_000 * 4 * 0.8) / M);
+  assert.deepEqual(costFor(at("grok-code-fast-1"), { input: M }, { batch: true }), { batch: true });
+  assert.deepEqual(costFor(at("grok-imagine-image"), { input: M }, { batch: true }), { batch: true });
+  assert.ok(XAI_BATCH_MODELS.has("grok-4.20-0309-reasoning"));
+  assert.equal(BATCH_FACTORS.xai, undefined);
+});
+
+test("bundled data: Groq costs half and listed xAI models 80% in a batch", () => {
+  const usage = { input: M, output: M };
+  let priced = 0;
+  for (const x of bundled.listModels({ provider: "groq" })) {
+    const list = bundled.estimateCost({ modelId: `groq:${x.model}`, usage });
+    if (!list.totalUSD) continue;
+    close(bundled.estimateCost({ modelId: `groq:${x.model}`, usage, batch: true }).totalUSD, list.totalUSD / 2);
+    priced++;
+  }
+  for (const model of XAI_BATCH_MODELS) {
+    const list = bundled.estimateCost({ modelId: `xai:${model}`, usage });
+    if (list.totalUSD === undefined) continue;
+    close(bundled.estimateCost({ modelId: `xai:${model}`, usage, batch: true }).totalUSD, list.totalUSD * 0.8);
+    priced++;
+  }
+  assert.ok(priced > 5);
 });
