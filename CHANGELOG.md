@@ -2,7 +2,7 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
-## Unreleased
+## 0.11.7
 
 - Fix: audio input in raw Mistral chat completions usage was undercounted. Mistral's API reference says `prompt_tokens` does not count audio and `prompt_tokens_details.audio_tokens` does, but token-tariff read audio as part of `prompt_tokens` as it does for OpenAI, so the audio was capped at the text input. A Voxtral call with 50 prompt tokens (20 of them cached) and 800 audio tokens came out as 30 audio tokens instead of 800. Audio is now added on top when the usage has Mistral's `prompt_audio_seconds` field or `total_tokens` is the sum of prompt, completion and audio. OpenAI audio usage is read as before.
 
