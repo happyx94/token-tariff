@@ -2,7 +2,7 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
-## Unreleased
+## 0.11.8
 
 - Fix: Mistral audio input was still undercounted when the usage came from the AI SDK. `@ai-sdk/mistral` sets `inputTokens` to Mistral's `prompt_tokens`, which does not count audio, and passes Mistral's own usage through as `usage.raw`. token-tariff took the audio split from `raw` but capped it at the SDK input, so the 0.11.7 example (50 prompt tokens, 20 cached, 800 audio) still came out as 30 audio tokens through the SDK. When `raw` holds more input than the SDK total and the difference is audio, that audio is now added to the input. Other AI SDK providers are read as before.
 
