@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## Unreleased
+
+- Fix: audio input in raw Mistral chat completions usage was undercounted. Mistral's API reference says `prompt_tokens` does not count audio and `prompt_tokens_details.audio_tokens` does, but token-tariff read audio as part of `prompt_tokens` as it does for OpenAI, so the audio was capped at the text input. A Voxtral call with 50 prompt tokens (20 of them cached) and 800 audio tokens came out as 30 audio tokens instead of 800. Audio is now added on top when the usage has Mistral's `prompt_audio_seconds` field or `total_tokens` is the sum of prompt, completion and audio. OpenAI audio usage is read as before.
+
 ## 0.11.6
 
 - Fix: raw xAI chat completions usage lost output tokens. xAI counts reasoning apart from `completion_tokens` and adds both into `total_tokens`, but token-tariff took the reasoning out of `completion_tokens` as it does for OpenAI. The example in xAI's API reference (9 completion, 94 reasoning) came out as 94 output tokens instead of 103. Reasoning is now added when `total_tokens` is the sum of prompt, completion and reasoning. Usage from the AI SDK and xAI's Responses API is read as before. (#4, thanks @am2rican5)

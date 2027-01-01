@@ -94,10 +94,20 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
     // xAI counts reasoning apart from completion_tokens, and total_tokens then adds up all three.
     const separate = num(u.total_tokens) === prompt + completion + b.reasoning;
     b.output = separate ? completion : Math.max(0, completion - b.reasoning);
+    const audioIn = num(pd.audio_tokens) ?? 0;
+    // Mistral (Voxtral) counts input audio apart from prompt_tokens, and cached_tokens never holds audio.
+    // prompt_audio_seconds is Mistral's own field; total_tokens adding up all three says the same.
+    if (audioIn > 0 && ("prompt_audio_seconds" in u || num(u.total_tokens) === prompt + completion + audioIn)) {
+      b.input += audioIn;
+      b.inputAudio = audioIn;
+      const o = Math.min(num(cd.audio_tokens) ?? 0, b.output);
+      if (o > 0) b.outputAudio = o;
+      return b;
+    }
     // gpt-audio and other audio models: audio_tokens are part of prompt_tokens and completion_tokens.
     // Chat usage doesn't say whether cached tokens were audio, so the audio is taken as uncached
     // (capped at the uncached input). That can overstate the cost when audio was cached.
-    setAudio(b, num(pd.audio_tokens) ?? 0, num(cd.audio_tokens) ?? 0);
+    setAudio(b, audioIn, num(cd.audio_tokens) ?? 0);
     return b;
   }
 

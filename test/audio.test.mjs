@@ -158,6 +158,52 @@ test("OpenAI chat: audio_tokens in prompt and completion details", () => {
   close(c.outputUSD, (100 * 16 + 500 * 64) / M);
 });
 
+test("Mistral chat: audio_tokens are counted apart from prompt_tokens", () => {
+  // Mistral's UsageInfo: prompt_tokens does not count audio, prompt_tokens_details.audio_tokens does,
+  // and cached_tokens never holds audio.
+  const usage = {
+    prompt_tokens: 50,
+    completion_tokens: 40,
+    total_tokens: 890,
+    prompt_audio_seconds: 60,
+    prompt_tokens_details: { cached_tokens: 20, audio_tokens: 800 },
+  };
+  const b = toBuckets(usage);
+  assert.equal(b.cacheRead, 20);
+  assert.equal(b.input, 830);
+  assert.equal(b.inputAudio, 800);
+  assert.equal(b.output, 40);
+  const c = t.estimateCost({ modelId: "acme:voice-1", usage });
+  close(c.inputUSD, (30 * 4 + 800 * 32) / M);
+});
+
+test("Mistral chat: prompt_audio_seconds alone marks audio as separate", () => {
+  // No total_tokens, e.g. a usage object someone rebuilt from the SDK type.
+  const b = toBuckets({
+    prompt_tokens: 10,
+    completion_tokens: 5,
+    prompt_audio_seconds: 3,
+    prompt_tokens_details: { audio_tokens: 40 },
+  });
+  assert.equal(b.input, 50);
+  assert.equal(b.inputAudio, 40);
+});
+
+test("Mistral chat: total_tokens alone marks audio as separate", () => {
+  const b = toBuckets({
+    prompt_tokens: 10,
+    completion_tokens: 5,
+    total_tokens: 55,
+    prompt_tokens_details: { audio_tokens: 40 },
+  });
+  assert.equal(b.input, 50);
+  assert.equal(b.inputAudio, 40);
+  // A text-only Mistral call is read as before.
+  const text = toBuckets({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, prompt_audio_seconds: null });
+  assert.equal(text.input, 10);
+  assert.equal(text.inputAudio, undefined);
+});
+
 test("audio never exceeds the bucket it is part of", () => {
   // All 300 audio tokens could be among the 400 cached ones; only 100 uncached tokens are left.
   const b = toBuckets({
