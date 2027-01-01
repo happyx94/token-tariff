@@ -2,7 +2,7 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
-## Unreleased
+## 0.12.2
 
 - Fix: cache writes in Alibaba's OpenAI-compatible chat completions usage were billed at the input price. Qwen models before Qwen4 report them only as `prompt_tokens_details.cache_creation_input_tokens`, which token-tariff didn't read there. Alibaba bills explicit cache writes at 125% of the input price, so those calls came out low. Qwen4 also sends `cache_write_tokens` and is read as before. (#9, thanks @am2rican5)
 
