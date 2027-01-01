@@ -118,6 +118,23 @@ test("xAI chat usage: reasoning is counted apart from completion_tokens", () => 
   assert.deepEqual(toBuckets({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }), { input: 10, output: 5, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
 });
 
+test("Z.ai GLM chat usage: cache hits and reasoning are inside prompt and completion tokens", () => {
+  // Z.ai reports cache hits in prompt_tokens_details.cached_tokens (context caching guide) and
+  // bills no cache writes. Thinking models add completion_tokens_details.reasoning_tokens.
+  const cached = { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150, prompt_tokens_details: { cached_tokens: 20 } };
+  assert.deepEqual(toBuckets(cached), { input: 80, output: 50, reasoning: 0, cacheRead: 20, cacheWrite: 0 });
+  // A GLM-5.3 Flash response: total_tokens is prompt + completion, so the reasoning is part of completion_tokens.
+  const thinking = {
+    prompt_tokens: 24,
+    completion_tokens: 40,
+    total_tokens: 64,
+    prompt_tokens_details: { cached_tokens: 0 },
+    reasoning_tokens: 31,
+    completion_tokens_details: { reasoning_tokens: 31 },
+  };
+  assert.deepEqual(toBuckets(thinking), { input: 24, output: 9, reasoning: 31, cacheRead: 0, cacheWrite: 0 });
+});
+
 test("OpenAI responses usage", () => {
   const b = toBuckets({
     input_tokens: 1000,
