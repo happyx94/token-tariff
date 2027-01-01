@@ -96,6 +96,23 @@ test("OpenAI chat usage", () => {
   assert.deepEqual(b, { input: 200, output: 300, reasoning: 100, cacheRead: 800, cacheWrite: 0 });
 });
 
+test("xAI chat usage: reasoning is counted apart from completion_tokens", () => {
+  // Example response in xAI's API reference.
+  const usage = {
+    prompt_tokens: 32,
+    completion_tokens: 9,
+    total_tokens: 135,
+    prompt_tokens_details: { text_tokens: 32, audio_tokens: 0, image_tokens: 0, cached_tokens: 6 },
+    completion_tokens_details: { reasoning_tokens: 94, audio_tokens: 0, accepted_prediction_tokens: 0, rejected_prediction_tokens: 0 },
+  };
+  assert.deepEqual(toBuckets(usage), { input: 26, output: 9, reasoning: 94, cacheRead: 6, cacheWrite: 0 });
+  // Also when there is less reasoning than visible output.
+  const long = { prompt_tokens: 100, completion_tokens: 500, total_tokens: 800, completion_tokens_details: { reasoning_tokens: 200 } };
+  assert.deepEqual(toBuckets(long), { input: 100, output: 500, reasoning: 200, cacheRead: 0, cacheWrite: 0 });
+  // OpenAI's total_tokens is prompt plus completion, so its reasoning stays inside completion_tokens.
+  assert.deepEqual(toBuckets({ ...long, total_tokens: 600 }), { input: 100, output: 300, reasoning: 200, cacheRead: 0, cacheWrite: 0 });
+});
+
 test("OpenAI responses usage", () => {
   const b = toBuckets({
     input_tokens: 1000,
