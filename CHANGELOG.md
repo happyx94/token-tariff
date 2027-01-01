@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## Unreleased
+
+- Fix: cache writes in Alibaba's OpenAI-compatible chat completions usage were billed at the input price. Qwen models before Qwen4 report them only as `prompt_tokens_details.cache_creation_input_tokens`, which token-tariff didn't read there. Alibaba bills explicit cache writes at 125% of the input price, so those calls came out low. Qwen4 also sends `cache_write_tokens` and is read as before. (#9, thanks @am2rican5)
+
 ## 0.12.0
 
 - Batch pricing for Groq and xAI. Groq's batch docs (read 2027-01-01) give batch jobs a 50% discount and say it doesn't stack with prompt caching: every batch token is billed at half the standard rate regardless of cache status. So Groq batch calls are halved, and cache reads in a batch cost half the input price. xAI's pricing page (updated 2026-12-17) takes 20% off every token type on `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`, `grok-4.20-multi-agent-0309`, `grok-4.20-0309-reasoning` and `grok-4.20-0309-non-reasoning`, and says other models have no batch discount. Those models now get 80% of the list price in a batch, long-context rates included; other xAI models still give `{ batch: true }` and no total. `BATCH_FACTORS` gains `groq`, and the xAI list is exported as `XAI_BATCH_MODELS`.
