@@ -291,6 +291,57 @@ test("AI SDK 6+: the audio split comes from usage.raw", () => {
   assert.equal(toBuckets(sdk).inputAudio, undefined);
 });
 
+test("AI SDK 6+: Mistral audio in usage.raw is added to the SDK input", () => {
+  // @ai-sdk/mistral sets inputTokens to prompt_tokens, which doesn't count audio, and passes
+  // Mistral's usage through as raw.
+  const raw = {
+    prompt_tokens: 50,
+    completion_tokens: 40,
+    total_tokens: 890,
+    prompt_audio_seconds: 60,
+    prompt_tokens_details: { cached_tokens: 20, audio_tokens: 800 },
+  };
+  const usage = {
+    inputTokens: 50,
+    inputTokenDetails: { noCacheTokens: 30, cacheReadTokens: 20, cacheWriteTokens: undefined },
+    outputTokens: 40,
+    outputTokenDetails: { textTokens: 40, reasoningTokens: undefined },
+    totalTokens: 90,
+    raw,
+  };
+  const b = toBuckets(usage);
+  assert.equal(b.cacheRead, 20);
+  assert.equal(b.input, 830);
+  assert.equal(b.inputAudio, 800);
+  assert.equal(b.output, 40);
+  const c = t.estimateCost({ modelId: "acme:voice-1", usage });
+  close(c.inputUSD, (30 * 4 + 800 * 32) / M);
+});
+
+test("AI SDK 6+: Mistral audio from total_tokens alone, no cache", () => {
+  const b = toBuckets({
+    inputTokens: 10,
+    inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 0 },
+    outputTokens: 5,
+    outputTokenDetails: { textTokens: 5 },
+    raw: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 55, prompt_tokens_details: { audio_tokens: 40 } },
+  });
+  assert.equal(b.input, 50);
+  assert.equal(b.inputAudio, 40);
+});
+
+test("AI SDK 6+: a text-only Mistral call through the SDK is read as before", () => {
+  const b = toBuckets({
+    inputTokens: 10,
+    inputTokenDetails: { noCacheTokens: 10, cacheReadTokens: 0 },
+    outputTokens: 5,
+    outputTokenDetails: { textTokens: 5 },
+    raw: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, prompt_audio_seconds: null },
+  });
+  assert.equal(b.input, 10);
+  assert.equal(b.inputAudio, undefined);
+});
+
 test("AI SDK 5: Google usageMetadata modality details are read with providerMetadata", () => {
   const usage = { inputTokens: 1_000, outputTokens: 20, totalTokens: 1_020 };
   const providerMetadata = {

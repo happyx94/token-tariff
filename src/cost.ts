@@ -70,7 +70,12 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
       const r = bucketsOf(u.raw, false);
       setLong(b, "cacheWrite1h", r.cacheWrite1h ?? 0);
       setLong(b, "cacheWrite12h", r.cacheWrite12h ?? 0);
-      setAudio(b, r.inputAudio ?? 0, r.outputAudio ?? 0);
+      // @ai-sdk/mistral sets inputTokens to prompt_tokens, which leaves out Mistral's audio.
+      // When the raw usage holds more input than the SDK total, the gap is that audio.
+      const rawAudio = r.inputAudio ?? 0;
+      const missing = r.input + r.cacheRead + r.cacheWrite - totalIn;
+      if (rawAudio > 0 && missing > 0) b.input += Math.min(missing, rawAudio);
+      setAudio(b, rawAudio, r.outputAudio ?? 0);
     }
     return b;
   }
