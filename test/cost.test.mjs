@@ -157,6 +157,21 @@ test("DashScope usage: cache counts in prompt_tokens_details are part of input_t
   assert.deepEqual(toBuckets(anthropic), { input: 38, output: 37, reasoning: 0, cacheRead: 1024, cacheWrite: 0 });
 });
 
+test("Alibaba chat usage: cache_creation_input_tokens are cache writes inside prompt_tokens", () => {
+  // Input counts from the billing example in Alibaba's context cache docs: 1,722 read, 420 written, 24 neither.
+  const details = {
+    cached_tokens: 1722,
+    cache_creation: { ephemeral_5m_input_tokens: 420 },
+    cache_creation_input_tokens: 420,
+    cache_type: "ephemeral",
+  };
+  const usage = { prompt_tokens: 2166, completion_tokens: 3, total_tokens: 2169, prompt_tokens_details: details };
+  const want = { input: 24, output: 3, reasoning: 0, cacheRead: 1722, cacheWrite: 420 };
+  assert.deepEqual(toBuckets(usage), want);
+  // Qwen4 repeats the same count as cache_write_tokens.
+  assert.deepEqual(toBuckets({ ...usage, prompt_tokens_details: { ...details, cache_write_tokens: 420 } }), want);
+});
+
 test("Anthropic usage: cache tokens are separate from input_tokens", () => {
   const b = toBuckets({ input_tokens: 50, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 70 });
   assert.deepEqual(b, { input: 50, output: 70, reasoning: 0, cacheRead: 1000, cacheWrite: 200 });

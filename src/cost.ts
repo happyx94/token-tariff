@@ -88,10 +88,11 @@ function bucketsOf(usage: UsageInput, readRaw: boolean): TokenBuckets {
     b.cacheRead = num(pd.cached_tokens) ?? num(u.prompt_cache_hit_tokens) ?? 0;
     // GPT-5.6 and later bill cache writes; they are part of prompt_tokens, apart from cached_tokens.
     // OpenRouter reports the same fields, plus a TTL split for providers that bill writes by lifetime.
+    // Alibaba names the writes cache_creation_input_tokens; Qwen4 sends the same count under both names.
     const wD = obj(pd.cache_write_tokens_details);
     const w30m = num(wD.ttl_30m_tokens) ?? 0;
     const w12h = num(wD.ttl_12h_tokens) ?? 0;
-    b.cacheWrite = Math.max(num(pd.cache_write_tokens) ?? 0, w30m + w12h);
+    b.cacheWrite = Math.max(num(pd.cache_write_tokens) ?? num(pd.cache_creation_input_tokens) ?? 0, w30m + w12h);
     setLong(b, "cacheWrite12h", w12h);
     b.input = Math.max(0, prompt - b.cacheRead - b.cacheWrite);
     b.reasoning = num(cd.reasoning_tokens) ?? 0;
