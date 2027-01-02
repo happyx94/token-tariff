@@ -368,11 +368,86 @@ function vertexGeminiText(model: Pick<ModelInfo, "provider" | "model">): boolean
   return /^gemini-/.test(id) && !/(image|embedding|banana|live|tts|transcribe)/.test(id);
 }
 
+/**
+ * Claude models with a batch price on Bedrock, by family. The AWS price list for Bedrock (published
+ * 2026-12-22) has batch input and output prices for these at half the on-demand price, global and
+ * regional alike, and no batch cache prices. Other Claude models on Bedrock have no batch price.
+ */
+export const BEDROCK_CLAUDE_BATCH_MODELS: ReadonlySet<string> = new Set([
+  "claude-haiku-4-5",
+  "claude-sonnet-4-5",
+  "claude-sonnet-4-6",
+  "claude-sonnet-5-6",
+  "claude-opus-4-5",
+  "claude-opus-4-6",
+  "claude-opus-5",
+  "claude-opus-5-6",
+]);
+
+/**
+ * Claude models with a batch price on Vertex, by family. Google's partner model pricing page lists
+ * batch prices for these at half the standard price, cache writes and hits included. Claude Opus 5.5
+ * is left out: Google lists its batch input and output at $2.50 and $12.50, not half of $4 and $20,
+ * while Anthropic's rate card lists $2 and $10.
+ */
+export const VERTEX_CLAUDE_BATCH_MODELS: ReadonlySet<string> = new Set([
+  "claude-haiku-4-5",
+  "claude-haiku-5-5",
+  "claude-sonnet-4-6",
+  "claude-sonnet-5",
+  "claude-sonnet-5-5",
+  "claude-sonnet-5-6",
+  "claude-opus-4-5",
+  "claude-opus-4-6",
+  "claude-opus-4-7",
+  "claude-opus-4-8",
+  "claude-opus-5",
+  "claude-opus-5-6",
+  "claude-fable-5",
+  "claude-fable-5-1",
+  "claude-fable-5-2",
+]);
+
+/** Vertex Claude models that Google lists batch input and output prices for, but no batch cache prices. */
+const VERTEX_CLAUDE_BATCH_NO_CACHE = new Set(["claude-sonnet-5"]);
+
+/** A Bedrock model id's Claude family (`us.anthropic.claude-opus-4-6-v1` is `claude-opus-4-6`), or undefined. */
+function bedrockClaude(model: Pick<ModelInfo, "provider" | "model">): string | undefined {
+  if (model.provider !== "amazon-bedrock") return undefined;
+  const m = /^(?:[a-z]{2,6}\.)?anthropic\.(claude-[a-z0-9-]+?)(?:-\d{8})?(?:-v\d+(?::\d+)?)?$/.exec(model.model.trim().toLowerCase());
+  return m?.[1];
+}
+
+/** A Vertex model id's Claude family (`claude-opus-5@default` is `claude-opus-5`), or undefined. */
+function vertexClaude(model: Pick<ModelInfo, "provider" | "model">): string | undefined {
+  if (model.provider !== "google-vertex" && model.provider !== "google-vertex-anthropic") return undefined;
+  const m = /^(claude-[a-z0-9-]+?)(?:@.*)?$/.exec(model.model.trim().toLowerCase());
+  return m?.[1];
+}
+
 /** The batch factor for a model, or undefined when token-tariff has no batch price for it. */
 function batchFactor(model: Pick<ModelInfo, "provider" | "model">): number | undefined {
   if (Object.prototype.hasOwnProperty.call(BATCH_FACTORS, model.provider)) return BATCH_FACTORS[model.provider];
   if (model.provider === "xai") return XAI_BATCH_MODELS.has(model.model.trim().toLowerCase()) ? 0.8 : undefined;
+  const bedrock = bedrockClaude(model);
+  if (bedrock !== undefined) return BEDROCK_CLAUDE_BATCH_MODELS.has(bedrock) ? 0.5 : undefined;
+  const vertex = vertexClaude(model);
+  if (vertex !== undefined) return VERTEX_CLAUDE_BATCH_MODELS.has(vertex) ? 0.5 : undefined;
   return vertexGeminiText(model) ? 0.5 : undefined;
+}
+
+/**
+ * A batch call with no listed price for its cache tokens or context length: Bedrock lists no batch
+ * cache prices, Google lists none for Claude Sonnet 5 on Vertex, and neither lists a batch price past
+ * a long-context tier (Google's Vertex Claude batch rows cover only the first one, such as Claude
+ * Haiku 5.5 up to 100K input tokens), so any active tier gives no total.
+ */
+function claudeBatchGap(model: Pick<ModelInfo, "provider" | "model">, b: TokenBuckets, tier: PriceTier | undefined): boolean {
+  const cache = b.cacheRead > 0 || b.cacheWrite > 0;
+  if (bedrockClaude(model) !== undefined) return cache || tier !== undefined;
+  const vertex = vertexClaude(model);
+  if (vertex === undefined) return false;
+  return tier !== undefined || (cache && VERTEX_CLAUDE_BATCH_NO_CACHE.has(vertex));
 }
 
 /**
@@ -427,9 +502,10 @@ function scaleTier(t: PriceTier, base: Pricing, mode: Pricing): PriceTier {
  * by the same factor as the model's own tier. A mode listed with no price gives `{ mode }` and no cost.
  *
  * `opts.batch` prices a batch API call with the model provider's factor in `BATCH_FACTORS` (or half price
- * for Gemini on Vertex, 20% off for the xAI models in `XAI_BATCH_MODELS`). A provider with no factor, or a batch call that also asks for a mode or service
- * tier, gives `{ batch: true }` (plus `mode` when it resolved) and no cost. So does a Vertex batch call
- * with cache writes, since Vertex lists no batch cache write price.
+ * for Gemini on Vertex and the Claude models in `BEDROCK_CLAUDE_BATCH_MODELS` and `VERTEX_CLAUDE_BATCH_MODELS`,
+ * 20% off for the xAI models in `XAI_BATCH_MODELS`). A provider with no factor, or a batch call that also asks for a mode or service
+ * tier, gives `{ batch: true }` (plus `mode` when it resolved) and no cost. So does a Vertex Gemini batch call
+ * with cache writes, since Vertex lists no batch cache write price, and a Bedrock Claude batch call with cache tokens.
  *
  * `opts.at` and `opts.region` apply the model's price multipliers for the time and region of the call
  * (DeepSeek's peak hours, regional surcharges), on top of mode and batch prices. `multiplier` says by how much.
@@ -497,7 +573,8 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
     const cacheK = model && cacheReadListed ? batchCacheReadFactor(model, k) : k;
     // Vertex lists no batch cache write price, and doesn't say whether cache reads stack on some models: no total.
     const vertexWrites = model !== undefined && vertexGeminiText(model) && b.cacheWrite > 0;
-    if ((cacheK === undefined && b.cacheRead > 0) || vertexWrites) return { batch: true };
+    const claudeGap = model !== undefined && claudeBatchGap(model, b, baseTier);
+    if ((cacheK === undefined && b.cacheRead > 0) || vertexWrites || claudeGap) return { batch: true };
     res.cacheReadUSD = res.cacheReadUSD === undefined ? undefined : res.cacheReadUSD * (cacheK ?? k);
     // Groq: "All batch tokens are billed at the 50% batch rate regardless of cache status."
     if (model?.provider === "groq") res.cacheReadUSD = cut(part(b.cacheRead, input));

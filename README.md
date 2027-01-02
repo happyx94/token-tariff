@@ -110,11 +110,13 @@ estimateStepsCost(steps, { batch: true });
 - Groq bills every batch token at half the standard price, and its cache discount doesn't stack with batch: a cached token in a batch costs half the input price, not half the cache price.
 - xAI takes 20% off every token type (cached and reasoning included) on `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3` and the `grok-4.20-0309` models, long-context rates too. Other xAI models have no batch discount, so they give `{ batch: true }` with no total. The list is `XAI_BATCH_MODELS`.
 - One exception: on Gemini 2.x, `gemini-3-flash-preview` and `gemini-3.1-pro-preview` (and `gemini-pro-latest`), cache reads in a batch cost the standard cache price, since Google doesn't stack the two discounts there. Gemini 3.1 Flash-Lite, 3.5 Flash-Lite, 3.6/3.8 Flash and Gemini 4 halve cache reads too.
-- Gemini text models on Vertex (`google-vertex`) follow the same rules as Gemini's own API, with two gaps where Vertex's docs don't give a price: a batch call with cache writes (Vertex lists no batch cache write price), and cache reads on `gemini-3-flash-preview`, `gemini-3.1-pro-preview`, `gemini-3.1-pro-preview-customtools` and `gemini-pro-latest`. Those give `{ batch: true }` with no total. Claude, image, embedding and partner models on Vertex aren't batch priced here.
-- Other providers (Bedrock, Azure, OpenRouter and other hosts) run their own batch products with their own prices. For those you get `{ batch: true }` with no `totalUSD`, not a guess.
+- Gemini text models on Vertex (`google-vertex`) follow the same rules as Gemini's own API, with two gaps where Vertex's docs don't give a price: a batch call with cache writes (Vertex lists no batch cache write price), and cache reads on `gemini-3-flash-preview`, `gemini-3.1-pro-preview`, `gemini-3.1-pro-preview-customtools` and `gemini-pro-latest`. Those give `{ batch: true }` with no total. Image, embedding and non-Claude partner models on Vertex aren't batch priced here.
+- Claude on Bedrock (`amazon-bedrock`): the AWS price list has batch prices at half the on-demand price for Claude Haiku 4.5, Sonnet 4.5, 4.6 and 5.6, and Opus 4.5, 4.6, 5 and 5.6, global and regional ids alike. It lists no batch cache prices, so a batch call with cache reads or writes gives `{ batch: true }` with no total, and so do other Claude models on Bedrock. The list is `BEDROCK_CLAUDE_BATCH_MODELS`.
+- Claude on Vertex (`google-vertex`, `google-vertex-anthropic`): Google's partner model pricing page halves every price in a batch, cache writes and hits included, for the models in `VERTEX_CLAUDE_BATCH_MODELS`. Claude Opus 5.5 gives no total, since Google lists its batch price at $2.50 / $12.50 while Anthropic's rate card says $2 / $10. Claude Sonnet 5 has no batch cache price, and Claude Haiku 5.5 none above 100K input tokens; those calls give no total too. On `google-vertex`, pass `region` for the 10% regional premium.
+- Other providers (Azure, OpenRouter and other hosts, and non-Claude models on Bedrock) run their own batch products with their own prices. For those you get `{ batch: true }` with no `totalUSD`, not a guess.
 - The provider a call ran on comes from the AI Gateway route in `providerMetadata` when there is one, else `provider` (or the step's own provider), else the id's prefix (`bedrock/claude-sonnet-4-6`, `vertex/gemini-2.5-pro`), so those get no total even when the model is only found under the first-party entry. So does an Azure deployment name looked up as `gpt-4o`, and a `provider` name token-tariff doesn't know. Gateway ids like `openai/gpt-4o` are priced as the first party.
 - Batch calls run at the standard tier, so a batch call that also asks for a mode or a non-standard service tier (`mode: "fast"`, `serviceTier: "flex"`) gives no total either. A service tier in `providerMetadata` isn't read when `batch` is set.
-- The result has `batch: true`. The factors are in `BATCH_FACTORS` and `XAI_BATCH_MODELS` from `token-tariff/core`.
+- The result has `batch: true`. The factors are in `BATCH_FACTORS`, `XAI_BATCH_MODELS`, `BEDROCK_CLAUDE_BATCH_MODELS` and `VERTEX_CLAUDE_BATCH_MODELS` from `token-tariff/core`.
 
 ### Peak hours and regions
 
@@ -293,7 +295,7 @@ About 40 KB gzipped for the main entry, most of it data. `token-tariff/core` is 
 Not covered:
 
 - Token counting. Use your provider's usage numbers or a tokenizer.
-- Batch pricing on providers other than OpenAI, Anthropic, Google, Mistral, Groq and xAI (Gemini on Vertex aside), service tiers models.dev doesn't list for a model, regional pricing models.dev doesn't list, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
+- Batch pricing on providers other than OpenAI, Anthropic, Google, Mistral, Groq and xAI (Gemini and Claude on Vertex and Claude on Bedrock aside), service tiers models.dev doesn't list for a model, regional pricing models.dev doesn't list, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
 - Prices are list prices from models.dev. They can lag a provider's page by a day or more.
 
 ## Data updates

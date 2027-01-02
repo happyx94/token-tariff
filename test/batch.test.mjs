@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCatalog, createTariff, costFor, BATCH_FACTORS, XAI_BATCH_MODELS } from "../dist/core.js";
+import { createCatalog, createTariff, costFor, BATCH_FACTORS, XAI_BATCH_MODELS, BEDROCK_CLAUDE_BATCH_MODELS, VERTEX_CLAUDE_BATCH_MODELS } from "../dist/core.js";
 import * as bundled from "../dist/index.js";
 
 // Fixed prices so the math doesn't move when the bundled data refreshes.
@@ -372,13 +372,101 @@ test("Vertex: Gemini text models halved, with Google's cache rules", () => {
   assert.equal(BATCH_FACTORS["google-vertex"], undefined);
 });
 
-test("Vertex: Claude, image, embedding and partner models aren't batch priced", () => {
+test("Vertex: image, embedding, partner models and Claude without a batch price aren't batch priced", () => {
   const pricing = { input: 1, output: 2 };
-  for (const model of ["claude-sonnet-5-6@default", "gemini-3.1-flash-image", "gemini-embedding-001", "gemini-nano-banana-2.1", "meta/llama-4-scout-17b-16e-instruct-maas", "mistral-medium-3"]) {
+  for (const model of ["claude-opus-5-5@default", "claude-opus-4-1@20250805", "gemini-3.1-flash-image", "gemini-embedding-001", "gemini-nano-banana-2.1", "meta/llama-4-scout-17b-16e-instruct-maas", "mistral-medium-3"]) {
     assert.deepEqual(costFor({ provider: "google-vertex", model, limits: {}, pricing }, { input: M }, { batch: true }), { batch: true }, model);
   }
   assert.deepEqual(costFor({ provider: "google-vertex-anthropic", model: "claude-x", limits: {}, pricing }, { input: M }, { batch: true }), { batch: true });
   assert.deepEqual(costFor({ provider: "amazon-bedrock", model: "mistral.x", limits: {}, pricing }, { input: M }, { batch: true }), { batch: true });
+});
+
+// AWS price list for Bedrock (AmazonBedrockFoundationModels, us-east-1, published 2026-12-22): batch input
+// and output at half the on-demand price, global and regional, and no batch cache prices.
+test("Bedrock: Claude batch prices from the AWS price list", () => {
+  const at = (model, input, output) => ({ provider: "amazon-bedrock", model, limits: {}, pricing: { input, output, cacheRead: input / 10, cacheWrite: input * 1.25 } });
+  const usage = { input: M, output: M };
+  // Sonnet 4.6 global: $3 / $15 on demand, $1.50 / $7.50 batch.
+  const g = costFor(at("global.anthropic.claude-sonnet-4-6", 3, 15), usage, { batch: true });
+  close(g.inputUSD, 1.5);
+  close(g.outputUSD, 7.5);
+  assert.equal(g.batch, true);
+  // Sonnet 4.6 regional: $3.30 / $16.50 on demand, $1.65 / $8.25 batch.
+  close(costFor(at("us.anthropic.claude-sonnet-4-6", 3.3, 16.5), usage, { batch: true }).totalUSD, 9.9);
+  // Haiku 4.5 global $0.50 / $2.50, Opus 5 regional $2.75 / $13.75, Opus 5.6 global $2 / $10, Sonnet 5.6 regional $1.10 / $5.50.
+  close(costFor(at("global.anthropic.claude-haiku-4-5-20251001-v1:0", 1, 5), usage, { batch: true }).totalUSD, 3);
+  close(costFor(at("anthropic.claude-opus-5", 5.5, 27.5), usage, { batch: true }).totalUSD, 16.5);
+  close(costFor(at("global.anthropic.claude-opus-5-6", 4, 20), usage, { batch: true }).totalUSD, 12);
+  close(costFor(at("eu.anthropic.claude-sonnet-5-6", 2.2, 11), usage, { batch: true }).totalUSD, 6.6);
+  close(costFor(at("eu.anthropic.claude-opus-4-6-v1", 5.5, 27.5), { reasoning: M }, { batch: true }).totalUSD, 13.75);
+  // No batch cache price on Bedrock: no total with cache reads or writes.
+  const sonnet = at("global.anthropic.claude-sonnet-4-6", 3, 15);
+  assert.deepEqual(costFor(sonnet, { input: M, cacheReads: M }, { batch: true }), { batch: true });
+  assert.deepEqual(costFor(sonnet, { input: M, cacheWrites: M }, { batch: true }), { batch: true });
+  // No batch price past a long-context tier.
+  const tiered = { provider: "amazon-bedrock", model: "global.anthropic.claude-sonnet-4-5-20250929-v1:0", limits: {}, pricing: { input: 3, output: 15, tiers: [{ above: 200_000, input: 6, output: 22.5 }] } };
+  assert.deepEqual(costFor(tiered, { input: 300_000 }, { batch: true }), { batch: true });
+  close(costFor(tiered, { input: 100_000 }, { batch: true }).totalUSD, 0.15);
+  // No batch SKU for these on Bedrock.
+  for (const model of ["global.anthropic.claude-opus-5-5", "us.anthropic.claude-opus-4-8", "anthropic.claude-opus-4-7", "global.anthropic.claude-sonnet-5-5", "us.anthropic.claude-sonnet-5", "us.anthropic.claude-haiku-5-5", "global.anthropic.claude-fable-5-2", "us.anthropic.claude-opus-4-1-20250805-v1:0"]) {
+    assert.deepEqual(costFor(at(model, 4, 20), usage, { batch: true }), { batch: true }, model);
+  }
+  assert.ok(BEDROCK_CLAUDE_BATCH_MODELS.has("claude-opus-5"));
+  assert.ok(!BEDROCK_CLAUDE_BATCH_MODELS.has("claude-opus-5-5"));
+  // A region multiplier still stacks on the batch price.
+  const ruled = { ...sonnet, pricing: { ...sonnet.pricing, multipliers: [{ when: { not: { region: { equals: "global" } } }, factor: { text: 1.1 } }] } };
+  close(costFor(ruled, usage, { batch: true, region: "us" }).totalUSD, 9.9);
+});
+
+// Google's partner model pricing page (cloud.google.com/model-garden/partner-models/pricing, read 2027-01-02).
+test("Vertex: Claude batch prices from Google's partner model pricing page", () => {
+  const at = (model, pricing, provider = "google-vertex") => ({ provider, model, limits: {}, pricing });
+  const sonnet46 = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6 };
+  // Sonnet 4.6: batch $1.50 / $7.50, 5m batch cache write $1.875, 1h $3, batch cache hit $0.15.
+  const r = costFor(at("claude-sonnet-4-6@default", sonnet46), { input: M, output: M, cacheReads: M, cacheWrites: 2 * M, cacheWrites1h: M }, { batch: true });
+  close(r.inputUSD, 1.5);
+  close(r.outputUSD, 7.5);
+  close(r.cacheReadUSD, 0.15);
+  close(r.cacheWriteUSD, 1.875 + 3);
+  assert.equal(r.batch, true);
+  // Opus 5.6 on google-vertex-anthropic: batch $2 / $10, batch cache hit $0.10.
+  close(costFor(at("claude-opus-5-6@default", { input: 4, output: 20, cacheRead: 0.2 }, "google-vertex-anthropic"), { input: M, output: M, cacheReads: M }, { batch: true }).totalUSD, 12.1);
+  // Haiku 4.5 (@date id): $0.50 / $2.50.
+  close(costFor(at("claude-haiku-4-5@20251001", { input: 1, output: 5 }), { input: M, output: M }, { batch: true }).totalUSD, 3);
+  // Haiku 5.5 up to 100K input tokens: $0.05 / $0.25. No batch price listed above 100K.
+  const haiku = at("claude-haiku-5-5@default", { input: 0.1, output: 0.5, tiers: [{ above: 100_000, input: 0.5, output: 2.5 }] });
+  close(costFor(haiku, { input: 50_000, output: 10_000 }, { batch: true }).totalUSD, (50_000 * 0.05 + 10_000 * 0.25) / M);
+  assert.deepEqual(costFor(haiku, { input: 150_000, output: 10_000 }, { batch: true }), { batch: true });
+  // Sonnet 5: batch $1 / $5, but no batch cache rows.
+  const sonnet5 = at("claude-sonnet-5@default", { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 });
+  close(costFor(sonnet5, { input: M, output: M }, { batch: true }).totalUSD, 6);
+  assert.deepEqual(costFor(sonnet5, { input: M, cacheReads: M }, { batch: true }), { batch: true });
+  // Opus 5.5: Google lists $2.50 / $12.50, Anthropic's rate card $2 / $10. No total.
+  assert.deepEqual(costFor(at("claude-opus-5-5@default", { input: 4, output: 20 }), { input: M }, { batch: true }), { batch: true });
+  assert.ok(VERTEX_CLAUDE_BATCH_MODELS.has("claude-fable-5-2"));
+  assert.ok(!VERTEX_CLAUDE_BATCH_MODELS.has("claude-opus-5-5"));
+  // Regional endpoints cost 10% more, batch included: Sonnet 4.6 regional batch $1.65 / $8.25.
+  const ruled = at("claude-sonnet-4-6@default", { ...sonnet46, multipliers: [{ when: { not: { region: { equals: "global" } } }, factor: { text: 1.1 } }] });
+  close(costFor(ruled, { input: M, output: M }, { batch: true, region: "us" }).totalUSD, 9.9);
+  close(costFor(ruled, { input: M, output: M }, { batch: true, region: "global" }).totalUSD, 9);
+});
+
+test("bundled data: Bedrock and Vertex Claude cost half in a batch", () => {
+  const usage = { input: M, output: M };
+  const ids = [
+    "amazon-bedrock:global.anthropic.claude-sonnet-4-6",
+    "amazon-bedrock:us.anthropic.claude-opus-4-6-v1",
+    "google-vertex:claude-sonnet-5-6@default",
+    "google-vertex-anthropic:claude-opus-4-7@default",
+  ];
+  let priced = 0;
+  for (const id of ids) {
+    const list = bundled.estimateCost({ modelId: id, usage });
+    if (list.totalUSD === undefined) continue;
+    close(bundled.estimateCost({ modelId: id, usage, batch: true }).totalUSD, list.totalUSD / 2);
+    priced++;
+  }
+  assert.ok(priced > 0);
 });
 
 test("bundled data: Mistral and Vertex Gemini cost half in a batch", () => {

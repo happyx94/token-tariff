@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.13.1
+
+- Batch pricing for Claude on Bedrock and Vertex, which gave `{ batch: true }` with no total before. The AWS price list for Bedrock (published 2026-12-22) has batch prices for Claude Haiku 4.5, Sonnet 4.5, 4.6 and 5.6, and Opus 4.5, 4.6, 5 and 5.6 at half the on-demand price, global and regional alike (Sonnet 4.6: $1.50 / $7.50 global, $1.65 / $8.25 regional), and no batch cache prices. Those models are halved in a batch; a call with cache tokens, or any other Claude model on Bedrock, still gives no total. Google's partner model pricing page (read 2027-01-02) lists Claude batch prices on Vertex at half the standard price, cache writes and hits included (Sonnet 4.6: $1.50 / $7.50, cache hit $0.15), so those are halved too. Opus 5.5 is left out: Google lists $2.50 / $12.50 for its batch input and output, Anthropic's rate card $2 / $10. Sonnet 5 with cache tokens and Haiku 5.5 above 100K input tokens give no total, since Google lists no batch price for them. Region multipliers stack on top as before. The lists are exported as `BEDROCK_CLAUDE_BATCH_MODELS` and `VERTEX_CLAUDE_BATCH_MODELS`.
+
 ## 0.13.0
 
 - Peak-hour and regional prices. DeepSeek's Models & Pricing page (read 2027-01-02) lists off-peak rates at half the peak rates, with peak from 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday through Friday, excluding Chinese public holidays. The bundled prices are the off-peak ones, so weekday peak calls came out at half their cost. Pass `at` with the call time and DeepSeek calls in those hours are priced at the peak rate (for `deepseek-flash`: $0.30 input, $0.006 cache hit, $1.20 output per 1M tokens). Pass `isHoliday` to mark Chinese public holidays off-peak; without it they count as normal days.
