@@ -1,0 +1,937 @@
+[
+  {
+    "provider": "Anthropic",
+    "format": "messages",
+    "source": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+    "usage": {
+      "input_tokens": 2048,
+      "cache_read_input_tokens": 1800,
+      "cache_creation_input_tokens": 248,
+      "output_tokens": 503,
+      "cache_creation": {
+        "ephemeral_5m_input_tokens": 148,
+        "ephemeral_1h_input_tokens": 100
+      }
+    },
+    "expected": {
+      "input": 2048,
+      "cacheReads": 1800,
+      "cacheWrites": 248,
+      "output": 503
+    }
+  },
+  {
+    "provider": "Anthropic",
+    "format": "messages",
+    "source": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+    "usage": {
+      "input_tokens": 8,
+      "cache_creation_input_tokens": 5120,
+      "cache_read_input_tokens": 0,
+      "cache_creation": {
+        "ephemeral_5m_input_tokens": 5120,
+        "ephemeral_1h_input_tokens": 0
+      },
+      "iterations": [
+        {
+          "input_tokens": 8,
+          "output_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "cache_creation_input_tokens": 5120,
+          "cache_creation": {
+            "ephemeral_5m_input_tokens": 5120,
+            "ephemeral_1h_input_tokens": 0
+          },
+          "type": "message"
+        }
+      ],
+      "output_tokens": 0,
+      "service_tier": "standard",
+      "inference_geo": "global"
+    },
+    "expected": {
+      "input": 8,
+      "cacheReads": 0,
+      "cacheWrites": 5120,
+      "output": 0
+    }
+  },
+  {
+    "provider": "Anthropic",
+    "format": "messages",
+    "source": "https://platform.claude.com/docs/en/build-with-claude/streaming",
+    "usage": {
+      "input_tokens": 10682,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "output_tokens": 510,
+      "server_tool_use": {
+        "web_search_requests": 1
+      }
+    },
+    "expected": {
+      "input": 10682,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 510
+    }
+  },
+  {
+    "provider": "Bedrock",
+    "format": "responses",
+    "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html",
+    "usage": {
+      "input_tokens": 2048,
+      "output_tokens": 256,
+      "total_tokens": 2304,
+      "input_tokens_details": {
+        "cached_tokens": 1920,
+        "cache_write_tokens": 0
+      }
+    },
+    "expected": {
+      "input": 128,
+      "cacheReads": 1920,
+      "cacheWrites": 0,
+      "output": 256,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Bedrock",
+    "format": "converse",
+    "source": "https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html",
+    "usage": {
+      "inputTokens": 30,
+      "outputTokens": 628,
+      "totalTokens": 658
+    },
+    "expected": {
+      "input": 30,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 628
+    }
+  },
+  {
+    "provider": "DeepSeek",
+    "format": "chat",
+    "source": "https://api-docs.deepseek.com/api/create-chat-completion",
+    "usage": {
+      "prompt_tokens": 7,
+      "completion_tokens": 11,
+      "total_tokens": 18,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "prompt_cache_hit_tokens": 0,
+      "prompt_cache_miss_tokens": 7
+    },
+    "expected": {
+      "input": 7,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 11,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Groq",
+    "format": "chat",
+    "source": "https://console.groq.com/docs/prompt-caching",
+    "usage": {
+      "queue_time": 0.026959759,
+      "prompt_tokens": 4641,
+      "prompt_time": 0.009995497,
+      "completion_tokens": 1817,
+      "completion_time": 5.57691751,
+      "total_tokens": 6458,
+      "total_time": 5.586913007,
+      "prompt_tokens_details": {
+        "cached_tokens": 4608
+      }
+    },
+    "expected": {
+      "input": 33,
+      "cacheReads": 4608,
+      "cacheWrites": 0,
+      "output": 1817,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Groq",
+    "format": "chat",
+    "source": "https://console.groq.com/docs/api-reference",
+    "usage": {
+      "queue_time": 0.037493756,
+      "prompt_tokens": 18,
+      "prompt_time": 0.000680594,
+      "completion_tokens": 556,
+      "completion_time": 0.463333333,
+      "total_tokens": 574,
+      "total_time": 0.464013927
+    },
+    "expected": {
+      "input": 18,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 556,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Groq",
+    "format": "responses",
+    "source": "https://console.groq.com/docs/api-reference",
+    "usage": {
+      "input_tokens": 82,
+      "input_tokens_details": {
+        "cached_tokens": 0
+      },
+      "output_tokens": 266,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 348
+    },
+    "expected": {
+      "input": 82,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 266,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Mistral",
+    "format": "chat",
+    "source": "https://docs.mistral.ai/studio-api/conversations/advanced/prompt-caching",
+    "usage": {
+      "prompt_tokens": 1029,
+      "total_tokens": 1059,
+      "completion_tokens": 30,
+      "prompt_tokens_details": {
+        "cached_tokens": 1024
+      }
+    },
+    "expected": {
+      "input": 5,
+      "cacheReads": 1024,
+      "cacheWrites": 0,
+      "output": 30,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Moonshot",
+    "format": "chat",
+    "source": "https://platform.moonshot.ai/docs/api/chat",
+    "usage": {
+      "completion_tokens": 112,
+      "prompt_tokens": 373,
+      "total_tokens": 485,
+      "completion_tokens_details": {
+        "reasoning_tokens": 90
+      },
+      "prompt_tokens_details": {
+        "cache_write_tokens": 256
+      }
+    },
+    "expected": {
+      "input": 117,
+      "cacheReads": 0,
+      "cacheWrites": 256,
+      "output": 112,
+      "reasoning": 90
+    }
+  },
+  {
+    "provider": "Moonshot",
+    "format": "chat",
+    "source": "https://platform.moonshot.ai/docs/api/chat",
+    "usage": {
+      "prompt_tokens": 90,
+      "completion_tokens": 1524,
+      "total_tokens": 1614,
+      "completion_tokens_details": {
+        "reasoning_tokens": 1007
+      },
+      "prompt_tokens_details": {
+        "cache_write_tokens": 0
+      }
+    },
+    "expected": {
+      "input": 90,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 1524,
+      "reasoning": 1007
+    }
+  },
+  {
+    "provider": "OpenAI",
+    "format": "chat",
+    "source": "https://github.com/openai/openai-openapi",
+    "usage": {
+      "prompt_tokens": 19,
+      "completion_tokens": 10,
+      "total_tokens": 29,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "audio_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "audio_tokens": 0,
+        "accepted_prediction_tokens": 0,
+        "rejected_prediction_tokens": 0
+      }
+    },
+    "expected": {
+      "input": 19,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 10,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "OpenAI",
+    "format": "chat",
+    "source": "https://github.com/openai/openai-openapi",
+    "usage": {
+      "prompt_tokens": 82,
+      "completion_tokens": 17,
+      "total_tokens": 99,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "accepted_prediction_tokens": 0,
+        "rejected_prediction_tokens": 0
+      }
+    },
+    "expected": {
+      "input": 82,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 17,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "OpenAI",
+    "format": "responses",
+    "source": "https://github.com/openai/openai-openapi",
+    "usage": {
+      "input_tokens": 36,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0
+      },
+      "output_tokens": 87,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 123
+    },
+    "expected": {
+      "input": 36,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 87,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "OpenAI",
+    "format": "responses",
+    "source": "https://github.com/openai/openai-openapi",
+    "usage": {
+      "input_tokens": 81,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 0
+      },
+      "output_tokens": 1035,
+      "output_tokens_details": {
+        "reasoning_tokens": 832
+      },
+      "total_tokens": 1116
+    },
+    "expected": {
+      "input": 81,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 1035,
+      "reasoning": 832
+    }
+  },
+  {
+    "provider": "OpenAI",
+    "format": "responses",
+    "source": "https://github.com/openai/openai-openapi",
+    "usage": {
+      "input_tokens": 1500,
+      "input_tokens_details": {
+        "cached_tokens": 1024
+      },
+      "output_tokens": 500,
+      "output_tokens_details": {
+        "reasoning_tokens": 300
+      },
+      "total_tokens": 2000
+    },
+    "expected": {
+      "input": 476,
+      "cacheReads": 1024,
+      "cacheWrites": 0,
+      "output": 500,
+      "reasoning": 300
+    }
+  },
+  {
+    "provider": "OpenRouter",
+    "format": "chat",
+    "source": "https://openrouter.ai/docs/guides/best-practices/prompt-caching",
+    "usage": {
+      "prompt_tokens": 10339,
+      "completion_tokens": 60,
+      "total_tokens": 10399,
+      "prompt_tokens_details": {
+        "cached_tokens": 10318,
+        "cache_write_tokens": 0
+      }
+    },
+    "expected": {
+      "input": 21,
+      "cacheReads": 10318,
+      "cacheWrites": 0,
+      "output": 60,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "OpenRouter",
+    "format": "responses",
+    "source": "https://openrouter.ai/docs/cookbook/administration/usage-accounting",
+    "usage": {
+      "input_tokens": 194,
+      "input_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 100
+      },
+      "output_tokens": 2,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 196,
+      "cost": 0.95,
+      "is_byok": false,
+      "cost_details": {
+        "upstream_inference_cost": null,
+        "upstream_inference_input_cost": 18,
+        "upstream_inference_output_cost": 1
+      }
+    },
+    "expected": {
+      "input": 94,
+      "cacheReads": 0,
+      "cacheWrites": 100,
+      "output": 2,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "OpenRouter",
+    "format": "chat",
+    "source": "https://openrouter.ai/docs/cookbook/administration/usage-accounting",
+    "usage": {
+      "completion_tokens": 2,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "cost": 0.95,
+      "cost_details": {
+        "upstream_inference_cost": 19
+      },
+      "prompt_tokens": 194,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 100,
+        "audio_tokens": 0
+      },
+      "total_tokens": 196
+    },
+    "expected": {
+      "input": 94,
+      "cacheReads": 0,
+      "cacheWrites": 100,
+      "output": 2,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "OpenRouter",
+    "format": "responses",
+    "source": "https://openrouter.ai/docs/cookbook/administration/usage-accounting",
+    "usage": {
+      "input_tokens": 1300,
+      "input_tokens_details": {
+        "cached_tokens": 900,
+        "cache_write_tokens": 300
+      },
+      "output_tokens": 60,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 1360,
+      "cost": 0.012,
+      "is_byok": false,
+      "deferred_tools_details": {
+        "turns": 2,
+        "prompt_tokens": 2300,
+        "completion_tokens": 100,
+        "total_tokens": 2400
+      }
+    },
+    "expected": {
+      "input": 100,
+      "cacheReads": 900,
+      "cacheWrites": 300,
+      "output": 60,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "responses",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/context-cache",
+    "usage": {
+      "input_tokens": 1098,
+      "input_tokens_details": {
+        "cached_tokens": 1024,
+        "cache_write_tokens": 0
+      },
+      "output_tokens": 28,
+      "output_tokens_details": {
+        "reasoning_tokens": 24
+      },
+      "total_tokens": 1126
+    },
+    "expected": {
+      "input": 74,
+      "cacheReads": 1024,
+      "cacheWrites": 0,
+      "output": 28,
+      "reasoning": 24
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "dashscope",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/context-cache",
+    "usage": {
+      "input_tokens": 1062,
+      "output_tokens": 23,
+      "total_tokens": 1085,
+      "input_tokens_details": {
+        "text_tokens": 36,
+        "image_tokens": 1026
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 19
+      },
+      "image_tokens": 1026,
+      "prompt_tokens_details": {
+        "cached_tokens": 1024
+      }
+    },
+    "expected": {
+      "input": 38,
+      "cacheReads": 1024,
+      "cacheWrites": 0,
+      "output": 23,
+      "reasoning": 19
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "messages",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/context-cache",
+    "usage": {
+      "input_tokens": 38,
+      "output_tokens": 37,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 1024,
+      "prompt_tokens_details": {
+        "cached_tokens": 1024
+      }
+    },
+    "expected": {
+      "input": 38,
+      "cacheReads": 1024,
+      "cacheWrites": 0,
+      "output": 37
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "chat",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions",
+    "usage": {
+      "prompt_tokens": 61,
+      "total_tokens": 177,
+      "completion_tokens": 116,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "text_tokens": 61
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 52,
+        "text_tokens": 116
+      }
+    },
+    "expected": {
+      "input": 61,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 116,
+      "reasoning": 52
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "chat",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions",
+    "usage": {
+      "prompt_tokens": 2513,
+      "completion_tokens": 362,
+      "total_tokens": 2875,
+      "completion_tokens_details": {
+        "text_tokens": 362
+      },
+      "prompt_tokens_details": {
+        "image_tokens": 2503,
+        "text_tokens": 10,
+        "cached_tokens": 2432
+      }
+    },
+    "expected": {
+      "input": 81,
+      "cacheReads": 2432,
+      "cacheWrites": 0,
+      "output": 362,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "chat",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions",
+    "usage": {
+      "prompt_tokens": 1208,
+      "completion_tokens": 756,
+      "total_tokens": 1964,
+      "completion_tokens_details": {
+        "text_tokens": 756
+      },
+      "prompt_tokens_details": {
+        "text_tokens": 18,
+        "video_tokens": 1190,
+        "cached_tokens": 0
+      }
+    },
+    "expected": {
+      "input": 1208,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 756,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "chat",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions",
+    "usage": {
+      "prompt_tokens": 1905,
+      "total_tokens": 1987,
+      "completion_tokens": 82,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "text_tokens": 1905
+      },
+      "x_tools": {
+        "search": {
+          "count": 1,
+          "strategy": "turbo"
+        }
+      }
+    },
+    "expected": {
+      "input": 1905,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 82,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "chat",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions",
+    "usage": {
+      "completion_tokens": 17,
+      "prompt_tokens": 22,
+      "total_tokens": 39,
+      "completion_tokens_details": null,
+      "prompt_tokens_details": {
+        "audio_tokens": null,
+        "cached_tokens": 0
+      }
+    },
+    "expected": {
+      "input": 22,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 17,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "chat",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions",
+    "usage": {
+      "prompt_tokens": 59,
+      "completion_tokens": 107,
+      "total_tokens": 166
+    },
+    "expected": {
+      "input": 59,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 107,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Alibaba",
+    "format": "chat",
+    "source": "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions",
+    "usage": {
+      "prompt_tokens": 2883,
+      "total_tokens": 2962,
+      "completion_tokens": 79,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "text_tokens": 2883
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 58,
+        "text_tokens": 79
+      },
+      "x_tools": {
+        "search": {
+          "count": 1,
+          "strategy": "turbo"
+        }
+      }
+    },
+    "expected": {
+      "input": 2883,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 79,
+      "reasoning": 58
+    }
+  },
+  {
+    "provider": "Gemini",
+    "format": "gemini",
+    "source": "https://cloud.google.com/vertex-ai/generative-ai/docs/context-cache/context-cache-use",
+    "usage": {
+      "promptTokenCount": 55927,
+      "candidatesTokenCount": 105,
+      "totalTokenCount": 56032
+    },
+    "expected": {
+      "input": 55927,
+      "cacheReads": 0,
+      "cacheWrites": 0,
+      "output": 105,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "xAI",
+    "format": "chat",
+    "source": "https://docs.x.ai/developers/rest-api-reference/inference/chat-completions",
+    "usage": {
+      "prompt_tokens": 32,
+      "completion_tokens": 9,
+      "total_tokens": 135,
+      "prompt_tokens_details": {
+        "text_tokens": 32,
+        "audio_tokens": 0,
+        "image_tokens": 0,
+        "cached_tokens": 6
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 94,
+        "audio_tokens": 0,
+        "accepted_prediction_tokens": 0,
+        "rejected_prediction_tokens": 0
+      },
+      "num_sources_used": 0
+    },
+    "expected": {
+      "input": 26,
+      "cacheReads": 6,
+      "cacheWrites": 0,
+      "output": 103,
+      "reasoning": 94
+    }
+  },
+  {
+    "provider": "xAI",
+    "format": "responses",
+    "source": "https://docs.x.ai/developers/rest-api-reference/inference/responses",
+    "usage": {
+      "input_tokens": 129,
+      "input_tokens_details": {
+        "cached_tokens": 128
+      },
+      "output_tokens": 477,
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "total_tokens": 606,
+      "num_sources_used": 0,
+      "num_server_side_tools_used": 0,
+      "cost_in_usd_ticks": 28896000
+    },
+    "expected": {
+      "input": 1,
+      "cacheReads": 128,
+      "cacheWrites": 0,
+      "output": 477,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "xAI",
+    "format": "responses",
+    "source": "https://docs.x.ai/developers/rest-api-reference/inference/responses",
+    "usage": {
+      "input_tokens": 131,
+      "input_tokens_details": {
+        "cached_tokens": 128
+      },
+      "output_tokens": 567,
+      "output_tokens_details": {
+        "reasoning_tokens": 249
+      },
+      "total_tokens": 698,
+      "num_sources_used": 0,
+      "num_server_side_tools_used": 0,
+      "cost_in_usd_ticks": 34336000
+    },
+    "expected": {
+      "input": 3,
+      "cacheReads": 128,
+      "cacheWrites": 0,
+      "output": 567,
+      "reasoning": 249
+    }
+  },
+  {
+    "provider": "xAI",
+    "format": "responses",
+    "source": "https://docs.x.ai/developers/advanced-api-usage/prompt-caching/usage-and-pricing",
+    "usage": {
+      "input_tokens": 125,
+      "output_tokens": 48,
+      "total_tokens": 173,
+      "input_tokens_details": {
+        "cached_tokens": 98
+      },
+      "output_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    },
+    "expected": {
+      "input": 27,
+      "cacheReads": 98,
+      "cacheWrites": 0,
+      "output": 48,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "xAI",
+    "format": "chat",
+    "source": "https://docs.x.ai/developers/advanced-api-usage/prompt-caching/usage-and-pricing",
+    "usage": {
+      "prompt_tokens": 125,
+      "completion_tokens": 48,
+      "total_tokens": 173,
+      "prompt_tokens_details": {
+        "text_tokens": 125,
+        "audio_tokens": 0,
+        "image_tokens": 0,
+        "cached_tokens": 98
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0,
+        "audio_tokens": 0,
+        "accepted_prediction_tokens": 0,
+        "rejected_prediction_tokens": 0
+      }
+    },
+    "expected": {
+      "input": 27,
+      "cacheReads": 98,
+      "cacheWrites": 0,
+      "output": 48,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Gemini",
+    "format": "gemini",
+    "source": "https://github.com/google-gemini/cookbook/blob/main/quickstarts/Caching.ipynb",
+    "usage": {
+      "totalTokenCount": 322922,
+      "cachedContentTokenCount": 322698,
+      "candidatesTokenCount": 215,
+      "promptTokenCount": 322707
+    },
+    "expected": {
+      "input": 9,
+      "cacheReads": 322698,
+      "cacheWrites": 0,
+      "output": 215,
+      "reasoning": 0
+    }
+  },
+  {
+    "provider": "Gemini",
+    "format": "gemini",
+    "source": "https://github.com/google-gemini/cookbook/blob/main/quickstarts/Caching.ipynb",
+    "usage": {
+      "totalTokenCount": 324125,
+      "cachedContentTokenCount": 322698,
+      "candidatesTokenCount": 416,
+      "promptTokenCount": 323226,
+      "thoughtsTokenCount": 483
+    },
+    "expected": {
+      "input": 528,
+      "cacheReads": 322698,
+      "cacheWrites": 0,
+      "output": 899,
+      "reasoning": 483
+    }
+  }
+]
