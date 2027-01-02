@@ -566,6 +566,9 @@ const more = createTariff(
     { provider: "moonshotai", model: "kimi-k3", limits: {}, pricing: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
     { provider: "moonshotai", model: "kimi-k3.2-flash", limits: {}, pricing: { input: 0.3, output: 1.2, cacheRead: 0.006 } },
     { provider: "moonshotai-cn", model: "kimi-k3.1-pro", limits: {}, pricing: { input: 2, output: 10, cacheRead: 0.2 } },
+    { provider: "moonshotai", model: "kimi-k2.7-code", limits: {}, pricing: { input: 0.95, output: 4, cacheRead: 0.19 } },
+    { provider: "moonshotai", model: "kimi-k2.6", limits: {}, pricing: { input: 0.95, output: 4, cacheRead: 0.16 } },
+    { provider: "moonshotai-cn", model: "kimi-k2.6", limits: {}, pricing: { input: 0.95, output: 4, cacheRead: 0.16 } },
     { provider: "alibaba-cn", model: "qwen3.7-max", limits: {}, pricing: { input: 2.5, output: 7.5, cacheRead: 0.5, cacheWrite: 3.125 } },
     { provider: "scaleway", model: "some-model", limits: {}, pricing: { input: 0.9, output: 0.9 } },
   ]),
@@ -632,6 +635,26 @@ test("Moonshot: Kimi K3 batch is 60% of the standard price, cache hits and write
   close(more.estimateCost({ modelId: "moonshotai-cn:kimi-k3.1-pro", usage: { input: M, output: M }, batch: true }).totalUSD, 7.2);
 });
 
+test("Moonshot: Kimi K2 batch prices follow the batch page ($0.57 in, $2.40 out, cache hit $0.114 and $0.10)", () => {
+  // platform.kimi.ai/docs/pricing/batch, read 2027-01-02.
+  const code = more.estimateCost({ modelId: "moonshotai:kimi-k2.7-code", usage: { input: M, output: M, cacheReads: M }, batch: true });
+  close(code.inputUSD, 0.57);
+  close(code.outputUSD, 2.4);
+  close(code.cacheReadUSD, 0.114);
+  const k26 = more.estimateCost({ modelId: "moonshotai:kimi-k2.6", usage: { input: M, output: M, cacheReads: M }, batch: true });
+  close(k26.inputUSD, 0.57);
+  close(k26.outputUSD, 2.4);
+  // Listed as $0.10, not 60% of $0.16.
+  close(k26.cacheReadUSD, 0.1);
+  // The page lists no batch cache write price for the K2 models.
+  assert.deepEqual(more.estimateCost({ modelId: "moonshotai:kimi-k2.6", usage: { input: M, cacheWrites: 1 }, batch: true }), { batch: true });
+  assert.deepEqual(more.estimateCost({ modelId: "moonshotai:kimi-k2.7-code", usage: { input: M, cacheWrites: 1 }, batch: true }), { batch: true });
+  // The China platform gets the 60% factor.
+  close(more.estimateCost({ modelId: "moonshotai-cn:kimi-k2.6", usage: { input: M, cacheReads: M }, batch: true }).totalUSD, 0.57 + 0.096);
+  // Outside a batch, nothing changes.
+  close(more.estimateCost({ modelId: "moonshotai:kimi-k2.6", usage: { input: M, cacheReads: M, cacheWrites: M } }).totalUSD, 0.95 + 0.16 + 0.95);
+});
+
 test("Scaleway: Batches API requests are 50% off", () => {
   close(more.estimateCost({ modelId: "scaleway:some-model", usage: { input: M, output: M }, batch: true }).totalUSD, 0.9);
 });
@@ -641,6 +664,7 @@ test("the new lists are exported", () => {
   assert.ok(ALIBABA_BATCH_MODELS["alibaba-cn"].has("qwen4-max"));
   assert.equal(ALIBABA_BATCH_MODELS.constructor, undefined);
   assert.ok(MOONSHOT_BATCH_MODELS.has("kimi-k3.1-pro"));
+  assert.ok(MOONSHOT_BATCH_MODELS.has("kimi-k2.6"));
   assert.equal(BATCH_FACTORS.scaleway, 0.5);
 });
 

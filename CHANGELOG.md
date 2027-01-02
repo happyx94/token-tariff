@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.14.1
+
+- Moonshot: batch pricing for the Kimi K2 models `kimi-k2.7-code` and `kimi-k2.6`, which gave `{ batch: true }` with no total before. Moonshot's BatchJob pricing page (platform.kimi.ai/docs/pricing/batch, read 2027-01-02) lists both at 60% of the standard price: $0.57 input and $2.40 output, with cache hits at $0.114 (K2.7 Code) and $0.10 (K2.6, not the $0.096 that 60% of $0.16 would give). token-tariff follows the listed cache prices on `moonshotai`. The page lists no batch cache write price for them, so a batch call with cache writes gives no total. The main pricing page still names only Kimi K3 and K3.1 Pro for batch, and the model list marks the K2 models deprecated, with retirement expected in late December 2026 (they stay available to accounts made before November 1). The batch page is the more specific source, so it's the one used here.
+
 ## 0.14.0
 
 - Batch pricing for Azure OpenAI, Alibaba Cloud Model Studio, Moonshot and Scaleway, which gave `{ batch: true }` with no total before.

@@ -500,9 +500,13 @@ export const ALIBABA_BATCH_MODELS: Readonly<Record<string, ReadonlySet<string>>>
 
 /**
  * Kimi models with a batch price on Moonshot's API (`moonshotai`, `moonshotai-cn`). Moonshot's BatchJob
- * pricing page bills batch inference at 60% of the standard price, cache hits and writes included.
+ * pricing page bills batch inference at 60% of the standard price, cache hits and writes included. It also
+ * lists the deprecated K2 models kimi-k2.7-code and kimi-k2.6, with no cache write price.
  */
-export const MOONSHOT_BATCH_MODELS: ReadonlySet<string> = new Set(["kimi-k3", "kimi-k3.1-pro"]);
+export const MOONSHOT_BATCH_MODELS: ReadonlySet<string> = new Set(["kimi-k3", "kimi-k3.1-pro", "kimi-k2.7-code", "kimi-k2.6"]);
+
+/** Kimi K2 models on the batch page, which lists no batch cache write price for them. */
+const MOONSHOT_BATCH_NO_WRITE = new Set(["kimi-k2.7-code", "kimi-k2.6"]);
 
 const MOONSHOT = new Set(["moonshotai", "moonshotai-cn"]);
 const lower = (model: string) => model.trim().toLowerCase();
@@ -539,7 +543,8 @@ function batchFactor(model: Pick<ModelInfo, "provider" | "model">): number | und
 /**
  * A batch call with no listed price for its cache tokens or context length. Azure has no half-price batch
  * cache meter for the models in `AZURE_BATCH_NO_CACHE` and no long-context batch meter for GPT-5.4, and
- * Alibaba's batch inference doesn't support context cache. For Claude: Bedrock lists no batch
+ * Alibaba's batch inference doesn't support context cache. Moonshot lists no batch cache write price for
+ * its K2 models. For Claude: Bedrock lists no batch
  * cache prices, Google lists none for Claude Sonnet 5 on Vertex, and neither lists a batch price past
  * a long-context tier (Google's Vertex Claude batch rows cover only the first one, such as Claude
  * Haiku 5.5 up to 100K input tokens), so any active tier gives no total.
@@ -551,6 +556,7 @@ function claudeBatchGap(model: Pick<ModelInfo, "provider" | "model">, b: TokenBu
     return (b.cacheRead > 0 && AZURE_BATCH_NO_CACHE.has(id)) || (tier !== undefined && AZURE_BATCH_NO_TIER.has(id));
   }
   if (Object.prototype.hasOwnProperty.call(ALIBABA_BATCH_MODELS, model.provider)) return cache;
+  if (MOONSHOT.has(model.provider)) return b.cacheWrite > 0 && MOONSHOT_BATCH_NO_WRITE.has(lower(model.model));
   if (bedrockClaude(model) !== undefined) return cache || tier !== undefined;
   const vertex = vertexClaude(model);
   if (vertex === undefined) return false;
@@ -563,6 +569,9 @@ function claudeBatchGap(model: Pick<ModelInfo, "provider" | "model">, b: TokenBu
  * models", so the models Google's own API lists as not stacking get no batch cache price there.
  */
 function batchCacheReadFactor(model: Pick<ModelInfo, "provider" | "model">, factor: number): number | undefined {
+  // Moonshot's batch page lists $0.10 for a Kimi K2.6 cache hit, not 60% of the standard $0.16 ($0.096):
+  // follow the listed price.
+  if (model.provider === "moonshotai" && lower(model.model) === "kimi-k2.6") return 0.625;
   const vertex = vertexGeminiText(model);
   if (model.provider !== "google" && !vertex) return factor;
   const id = geminiId(model.model);
