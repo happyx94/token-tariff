@@ -202,9 +202,9 @@ export interface ModeOptions {
    */
   serviceTier?: string | null;
   /**
-   * The call went through the provider's batch API: OpenAI Batch, Anthropic Message Batches,
-   * Gemini Batch Mode or Mistral's Batch API, which bill every token at half the list price, or
-   * Gemini batch inference on Vertex (half price; see the README for cache tokens). Only `true` turns it on.
+   * The call went through the provider's batch API (OpenAI, Anthropic, Gemini, Mistral, Groq, xAI, Scaleway,
+   * Claude on Bedrock and Vertex, Gemini on Vertex, Azure OpenAI, Alibaba Model Studio, Moonshot). The README
+   * lists each provider's factor and the calls that give no total. Only `true` turns it on.
    * Other providers, and a batch call that also asks for a mode or a non-standard service tier,
    * give `{ batch: true }` and no total. So does a call that ran on another provider but was found under
    * the first-party entry. The provider comes from the AI Gateway route when there is one, else `provider`

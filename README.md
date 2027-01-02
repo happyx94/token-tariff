@@ -98,7 +98,7 @@ The object forms of `estimateCost`, `getUsage` and `getTokenCosts`, plus `estima
 
 ### Batch API calls
 
-OpenAI's Batch API, Anthropic's Message Batches, Gemini's Batch Mode, Mistral's and Groq's Batch APIs and Gemini batch inference on Vertex bill half the list price, and xAI's Batch API takes 20% off some Grok models. Pass `batch: true` for those calls:
+OpenAI's Batch API, Anthropic's Message Batches, Gemini's Batch Mode, Mistral's, Groq's and Scaleway's Batch APIs and Gemini batch inference on Vertex bill half the list price, as do Azure OpenAI's Global and Data Zone Batch and Alibaba Cloud Model Studio's batch inference for some models. xAI's Batch API takes 20% off some Grok models, and Moonshot's 40% off Kimi K3 and K3.1 Pro. Pass `batch: true` for those calls:
 
 ```ts
 estimateCost({ modelId: "anthropic:claude-sonnet-5-5", usage: msg.usage, batch: true });
@@ -113,10 +113,14 @@ estimateStepsCost(steps, { batch: true });
 - Gemini text models on Vertex (`google-vertex`) follow the same rules as Gemini's own API, with two gaps where Vertex's docs don't give a price: a batch call with cache writes (Vertex lists no batch cache write price), and cache reads on `gemini-3-flash-preview`, `gemini-3.1-pro-preview`, `gemini-3.1-pro-preview-customtools` and `gemini-pro-latest`. Those give `{ batch: true }` with no total. Image, embedding and non-Claude partner models on Vertex aren't batch priced here.
 - Claude on Bedrock (`amazon-bedrock`): the AWS price list has batch prices at half the on-demand price for Claude Haiku 4.5, Sonnet 4.5, 4.6 and 5.6, and Opus 4.5, 4.6, 5 and 5.6, global and regional ids alike. It lists no batch cache prices, so a batch call with cache reads or writes gives `{ batch: true }` with no total, and so do other Claude models on Bedrock. The list is `BEDROCK_CLAUDE_BATCH_MODELS`.
 - Claude on Vertex (`google-vertex`, `google-vertex-anthropic`): Google's partner model pricing page halves every price in a batch, cache writes and hits included, for the models in `VERTEX_CLAUDE_BATCH_MODELS`. Claude Opus 5.5 gives no total, since Google lists its batch price at $2.50 / $12.50 while Anthropic's rate card says $2 / $10. Claude Sonnet 5 has no batch cache price, and Claude Haiku 5.5 none above 100K input tokens; those calls give no total too. On `google-vertex`, pass `region` for the 10% regional premium.
-- Other providers (Azure, OpenRouter and other hosts, and non-Claude models on Bedrock) run their own batch products with their own prices. For those you get `{ batch: true }` with no `totalUSD`, not a guess.
+- Azure OpenAI (`azure`): Global Batch and Data Zone Batch cost 50% less than Global Standard, and the Azure retail price list has batch meters at half price for the models in `AZURE_OPENAI_BATCH_MODELS` (GPT-5: $0.625 input, $0.0625 cached, $5 output). GPT-4.1, GPT-4o and older models have no batch cache meter, and GPT-5.4 lists $0.13 for cached batch input (not half of $0.25) and no long-context batch meter, so those calls give no total. Pass `region` for the Data Zone price, as for standard calls; an APAC region gives no total, since no APAC batch meter was checked. Other Azure models, such as GPT-5.6, have no batch price.
+- Alibaba Cloud Model Studio (`alibaba` for Singapore, `alibaba-cn` for Beijing): batch input and output cost 50% of the real-time price for the models in `ALIBABA_BATCH_MODELS`, which differ by region. Batch doesn't support context cache, so a batch call with cache tokens gives no total.
+- Moonshot (`moonshotai`, `moonshotai-cn`): batch inference costs 60% of the standard price, cache hits and writes included, on `kimi-k3` and `kimi-k3.1-pro` (`MOONSHOT_BATCH_MODELS`).
+- Scaleway (`scaleway`): Batches API requests are billed 50% off its standard model prices.
+- Other providers (OpenRouter and other hosts, and non-Claude models on Bedrock) run their own batch products with their own prices. For those you get `{ batch: true }` with no `totalUSD`, not a guess.
 - The provider a call ran on comes from the AI Gateway route in `providerMetadata` when there is one, else `provider` (or the step's own provider), else the id's prefix (`bedrock/claude-sonnet-4-6`, `vertex/gemini-2.5-pro`), so those get no total even when the model is only found under the first-party entry. So does an Azure deployment name looked up as `gpt-4o`, and a `provider` name token-tariff doesn't know. Gateway ids like `openai/gpt-4o` are priced as the first party.
 - Batch calls run at the standard tier, so a batch call that also asks for a mode or a non-standard service tier (`mode: "fast"`, `serviceTier: "flex"`) gives no total either. A service tier in `providerMetadata` isn't read when `batch` is set.
-- The result has `batch: true`. The factors are in `BATCH_FACTORS`, `XAI_BATCH_MODELS`, `BEDROCK_CLAUDE_BATCH_MODELS` and `VERTEX_CLAUDE_BATCH_MODELS` from `token-tariff/core`.
+- The result has `batch: true`. The factors are in `BATCH_FACTORS`, `XAI_BATCH_MODELS`, `BEDROCK_CLAUDE_BATCH_MODELS`, `VERTEX_CLAUDE_BATCH_MODELS`, `AZURE_OPENAI_BATCH_MODELS`, `ALIBABA_BATCH_MODELS` and `MOONSHOT_BATCH_MODELS` from `token-tariff/core`.
 
 ### Peak hours and regions
 

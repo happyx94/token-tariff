@@ -314,7 +314,8 @@ export function resolveMode(
  * Google bill every token in a batch at half the standard price, cache reads and writes included,
  * except cache reads on the Gemini models in `batchCacheReadFactor`. Mistral gives batch requests 50%
  * off on every model. Groq bills every batch token at half the standard price, and its cache discount
- * doesn't stack, so a cached token in a batch costs half the input price. Gemini on Vertex
+ * doesn't stack, so a cached token in a batch costs half the input price. Scaleway bills Batches API
+ * requests at 50% off its standard model prices. Gemini on Vertex
  * (`google-vertex`) is halved too, and xAI takes 20% off the models in `XAI_BATCH_MODELS`; neither is
  * listed here, since both also serve models with other batch prices or none; see `batchFactor`.
  */
@@ -325,6 +326,7 @@ export const BATCH_FACTORS: Readonly<Record<string, number>> = Object.freeze(
     google: 0.5,
     mistral: 0.5,
     groq: 0.5,
+    scaleway: 0.5,
   }),
 );
 
@@ -411,6 +413,100 @@ export const VERTEX_CLAUDE_BATCH_MODELS: ReadonlySet<string> = new Set([
 /** Vertex Claude models that Google lists batch input and output prices for, but no batch cache prices. */
 const VERTEX_CLAUDE_BATCH_NO_CACHE = new Set(["claude-sonnet-5"]);
 
+/**
+ * Azure OpenAI models with a batch price. Microsoft's deployment types page puts Global Batch and Data
+ * Zone Batch at 50% less than Global Standard, and the Azure retail price list (read 2027-01-02) has
+ * batch meters for these at half the Global Standard price. Other Azure models have no batch price.
+ */
+export const AZURE_OPENAI_BATCH_MODELS: ReadonlySet<string> = new Set([
+  "gpt-3.5-turbo-0125",
+  "gpt-4-turbo",
+  "gpt-4o",
+  "gpt-4o-mini",
+  "gpt-4.1",
+  "gpt-4.1-mini",
+  "gpt-4.1-nano",
+  "gpt-5",
+  "gpt-5-mini",
+  "gpt-5-nano",
+  "gpt-5.1",
+  "gpt-5.2",
+  "gpt-5.4",
+  "gpt-5.4-mini",
+  "gpt-5.4-nano",
+  "gpt-5.4-pro",
+  "gpt-5.5",
+]);
+
+/**
+ * Azure batch models with no half-price batch cache meter: GPT-4.1, GPT-4o and older list none, and
+ * GPT-5.4 lists $0.13, not half of $0.25. A batch call with cache reads on these gives no total.
+ */
+const AZURE_BATCH_NO_CACHE = new Set([
+  "gpt-3.5-turbo-0125",
+  "gpt-4-turbo",
+  "gpt-4o",
+  "gpt-4o-mini",
+  "gpt-4.1",
+  "gpt-4.1-mini",
+  "gpt-4.1-nano",
+  "gpt-5.4",
+  "gpt-5.4-pro",
+]);
+
+/** Region factors an Azure batch call is priced at: global (1) and Data Zone (1.1), whose batch meters are 1.1x global. */
+const AZURE_BATCH_REGION_FACTORS = new Set([1, 1.1]);
+
+/** Azure batch models with no batch meter past their long-context threshold. */
+const AZURE_BATCH_NO_TIER = new Set(["gpt-5.4", "gpt-5.4-pro"]);
+
+/**
+ * Qwen models with batch inference on Alibaba Cloud Model Studio, by region: `alibaba` is Singapore
+ * (international), `alibaba-cn` is Beijing. Alibaba's batch inference page prices input and output at
+ * 50% of the real-time price, and says batch doesn't support context cache, so a batch call with cache
+ * tokens gives no total.
+ */
+export const ALIBABA_BATCH_MODELS: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze(
+  Object.assign(Object.create(null) as Record<string, ReadonlySet<string>>, {
+    alibaba: new Set(["qwen3.8-max", "qwen-max", "qwen3.7-plus", "qwen-plus", "qwen-flash"]),
+    "alibaba-cn": new Set([
+      "qwen4-max",
+      "qwen3.8-max",
+      "qwen3.7-max",
+      "qwen-max",
+      "qwen-max-latest",
+      "qwen3.7-plus",
+      "qwen3.6-plus",
+      "qwen3.5-plus",
+      "qwen-plus",
+      "qwen-plus-latest",
+      "qwen3.8-flash",
+      "qwen3.7-flash",
+      "qwen3.6-flash",
+      "qwen3.5-flash",
+      "qwen-flash",
+      "qwen3-vl-plus",
+      "qwen-vl-max-latest",
+      "qwen-vl-plus-latest",
+      "qwen-vl-ocr",
+      "qwen3.8-omni-flash",
+      "qwen3.5-omni-plus",
+      "qwen3.5-omni-flash",
+      "qwen3.7-text-embedding",
+      "text-embedding-v4",
+    ]),
+  }),
+);
+
+/**
+ * Kimi models with a batch price on Moonshot's API (`moonshotai`, `moonshotai-cn`). Moonshot's BatchJob
+ * pricing page bills batch inference at 60% of the standard price, cache hits and writes included.
+ */
+export const MOONSHOT_BATCH_MODELS: ReadonlySet<string> = new Set(["kimi-k3", "kimi-k3.1-pro"]);
+
+const MOONSHOT = new Set(["moonshotai", "moonshotai-cn"]);
+const lower = (model: string) => model.trim().toLowerCase();
+
 /** A Bedrock model id's Claude family (`us.anthropic.claude-opus-4-6-v1` is `claude-opus-4-6`), or undefined. */
 function bedrockClaude(model: Pick<ModelInfo, "provider" | "model">): string | undefined {
   if (model.provider !== "amazon-bedrock") return undefined;
@@ -433,17 +529,28 @@ function batchFactor(model: Pick<ModelInfo, "provider" | "model">): number | und
   if (bedrock !== undefined) return BEDROCK_CLAUDE_BATCH_MODELS.has(bedrock) ? 0.5 : undefined;
   const vertex = vertexClaude(model);
   if (vertex !== undefined) return VERTEX_CLAUDE_BATCH_MODELS.has(vertex) ? 0.5 : undefined;
+  if (model.provider === "azure") return AZURE_OPENAI_BATCH_MODELS.has(lower(model.model)) ? 0.5 : undefined;
+  const alibaba = Object.prototype.hasOwnProperty.call(ALIBABA_BATCH_MODELS, model.provider) ? ALIBABA_BATCH_MODELS[model.provider] : undefined;
+  if (alibaba !== undefined) return alibaba.has(lower(model.model)) ? 0.5 : undefined;
+  if (MOONSHOT.has(model.provider)) return MOONSHOT_BATCH_MODELS.has(lower(model.model)) ? 0.6 : undefined;
   return vertexGeminiText(model) ? 0.5 : undefined;
 }
 
 /**
- * A batch call with no listed price for its cache tokens or context length: Bedrock lists no batch
+ * A batch call with no listed price for its cache tokens or context length. Azure has no half-price batch
+ * cache meter for the models in `AZURE_BATCH_NO_CACHE` and no long-context batch meter for GPT-5.4, and
+ * Alibaba's batch inference doesn't support context cache. For Claude: Bedrock lists no batch
  * cache prices, Google lists none for Claude Sonnet 5 on Vertex, and neither lists a batch price past
  * a long-context tier (Google's Vertex Claude batch rows cover only the first one, such as Claude
  * Haiku 5.5 up to 100K input tokens), so any active tier gives no total.
  */
 function claudeBatchGap(model: Pick<ModelInfo, "provider" | "model">, b: TokenBuckets, tier: PriceTier | undefined): boolean {
   const cache = b.cacheRead > 0 || b.cacheWrite > 0;
+  if (model.provider === "azure") {
+    const id = lower(model.model);
+    return (b.cacheRead > 0 && AZURE_BATCH_NO_CACHE.has(id)) || (tier !== undefined && AZURE_BATCH_NO_TIER.has(id));
+  }
+  if (Object.prototype.hasOwnProperty.call(ALIBABA_BATCH_MODELS, model.provider)) return cache;
   if (bedrockClaude(model) !== undefined) return cache || tier !== undefined;
   const vertex = vertexClaude(model);
   if (vertex === undefined) return false;
@@ -503,7 +610,8 @@ function scaleTier(t: PriceTier, base: Pricing, mode: Pricing): PriceTier {
  *
  * `opts.batch` prices a batch API call with the model provider's factor in `BATCH_FACTORS` (or half price
  * for Gemini on Vertex and the Claude models in `BEDROCK_CLAUDE_BATCH_MODELS` and `VERTEX_CLAUDE_BATCH_MODELS`,
- * 20% off for the xAI models in `XAI_BATCH_MODELS`). A provider with no factor, or a batch call that also asks for a mode or service
+ * 20% off for the xAI models in `XAI_BATCH_MODELS`, half price for the models in `AZURE_OPENAI_BATCH_MODELS` and
+ * `ALIBABA_BATCH_MODELS`, 40% off for the Kimi models in `MOONSHOT_BATCH_MODELS`). A provider with no factor, or a batch call that also asks for a mode or service
  * tier, gives `{ batch: true }` (plus `mode` when it resolved) and no cost. So does a Vertex Gemini batch call
  * with cache writes, since Vertex lists no batch cache write price, and a Bedrock Claude batch call with cache tokens.
  *
@@ -582,6 +690,10 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
   }
   // Time and region multipliers (DeepSeek peak hours, regional endpoints), on top of mode and batch prices.
   const f = matchingFactors(model, opts);
+  // Azure's batch meters are checked only for global and Data Zone (1.1x) prices: other regional rates give no total.
+  if (batch !== undefined && model?.provider === "azure" && f && !AZURE_BATCH_REGION_FACTORS.has(Math.round(f.input * 1e9) / 1e9)) {
+    return { batch: true };
+  }
   let unadjusted: number | undefined;
   if (f) {
     const sum = (xs: Array<number | undefined>) => {

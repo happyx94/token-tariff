@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCatalog, createTariff, costFor, BATCH_FACTORS, XAI_BATCH_MODELS, BEDROCK_CLAUDE_BATCH_MODELS, VERTEX_CLAUDE_BATCH_MODELS } from "../dist/core.js";
+import { createCatalog, createTariff, costFor, BATCH_FACTORS, XAI_BATCH_MODELS, BEDROCK_CLAUDE_BATCH_MODELS, VERTEX_CLAUDE_BATCH_MODELS, AZURE_OPENAI_BATCH_MODELS, ALIBABA_BATCH_MODELS, MOONSHOT_BATCH_MODELS } from "../dist/core.js";
 import * as bundled from "../dist/index.js";
 
 // Fixed prices so the math doesn't move when the bundled data refreshes.
@@ -210,7 +210,7 @@ test("getUsage, getTokenCosts and steps take batch", () => {
 test("costFor and BATCH_FACTORS in core", () => {
   const m = catalog.providers.openai["gpt-x"];
   close(costFor(m, { input: M }, { batch: true }).totalUSD, 1);
-  assert.deepEqual(Object.keys(BATCH_FACTORS).sort(), ["anthropic", "google", "groq", "mistral", "openai"]);
+  assert.deepEqual(Object.keys(BATCH_FACTORS).sort(), ["anthropic", "google", "groq", "mistral", "openai", "scaleway"]);
   assert.equal(BATCH_FACTORS.openai, 0.5);
 });
 
@@ -531,4 +531,123 @@ test("bundled data: Groq costs half and listed xAI models 80% in a batch", () =>
     priced++;
   }
   assert.ok(priced > 5);
+});
+
+// Azure, Alibaba, Moonshot and Scaleway, at their real list prices so the doc numbers can be checked.
+const more = createTariff(
+  createCatalog([
+    { provider: "azure", model: "gpt-5", limits: {}, pricing: { input: 1.25, output: 10, cacheRead: 0.125 } },
+    {
+      provider: "azure",
+      model: "gpt-5.5",
+      limits: {},
+      pricing: {
+        input: 5,
+        output: 30,
+        cacheRead: 0.5,
+        tiers: [{ above: 272_000, input: 10, output: 45, cacheRead: 1 }],
+        multipliers: [
+          { factor: { text: 1.1 }, when: { region: { in: ["us", "eu"] } } },
+          { factor: { text: 1.2 }, when: { region: { equals: "apac" } } },
+        ],
+      },
+    },
+    {
+      provider: "azure",
+      model: "gpt-5.4",
+      limits: {},
+      pricing: { input: 2.5, output: 15, cacheRead: 0.25, tiers: [{ above: 272_000, input: 5, output: 22.5, cacheRead: 0.5 }] },
+    },
+    { provider: "azure", model: "gpt-4.1", limits: {}, pricing: { input: 2, output: 8, cacheRead: 0.5 } },
+    { provider: "azure", model: "gpt-5.6-sol", limits: {}, pricing: { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 } },
+    { provider: "alibaba", model: "qwen3.8-max", limits: {}, pricing: { input: 2, output: 6, cacheRead: 0.25, cacheWrite: 2.5 } },
+    { provider: "alibaba", model: "qwen4-max", limits: {}, pricing: { input: 1.413, output: 4.24 } },
+    { provider: "alibaba-cn", model: "qwen4-max", limits: {}, pricing: { input: 1.413, output: 4.24 } },
+    { provider: "moonshotai", model: "kimi-k3", limits: {}, pricing: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
+    { provider: "moonshotai", model: "kimi-k3.2-flash", limits: {}, pricing: { input: 0.3, output: 1.2, cacheRead: 0.006 } },
+    { provider: "moonshotai-cn", model: "kimi-k3.1-pro", limits: {}, pricing: { input: 2, output: 10, cacheRead: 0.2 } },
+    { provider: "alibaba-cn", model: "qwen3.7-max", limits: {}, pricing: { input: 2.5, output: 7.5, cacheRead: 0.5, cacheWrite: 3.125 } },
+    { provider: "scaleway", model: "some-model", limits: {}, pricing: { input: 0.9, output: 0.9 } },
+  ]),
+);
+
+test("Azure: batch meters are half of Global Standard (GPT-5: $0.625 in, $0.0625 cached, $5 out)", () => {
+  const c = more.estimateCost({ modelId: "azure:gpt-5", usage: { input: M, output: M, cacheReads: M }, batch: true });
+  close(c.inputUSD, 0.625);
+  close(c.cacheReadUSD, 0.0625);
+  close(c.outputUSD, 5);
+  assert.equal(c.batch, true);
+});
+
+test("Azure: GPT-5.5 long context batch is $5 in, $0.50 cached, $22.50 out, and data zone adds 10% once", () => {
+  const usage = { input: 300_000, output: M, cacheReads: 100_000 };
+  const c = more.estimateCost({ modelId: "azure:gpt-5.5", usage, batch: true });
+  // 400K prompt tokens, past the 272K threshold.
+  close(c.totalUSD, (300_000 * 5 + 100_000 * 0.5 + M * 22.5) / M);
+  // Data Zone Batch meter for GPT-5.5 long context input is $5.50: 1.1x the global batch price, not 1.1x twice.
+  const dz = more.estimateCost({ modelId: "azure:gpt-5.5", usage: { input: 300_000 }, batch: true, region: "us" });
+  close(dz.totalUSD, (300_000 * 5.5) / M);
+  assert.equal(dz.multiplier, 1.1);
+  // No APAC batch meter was checked, so the 1.2x APAC rate gives no total in a batch.
+  assert.deepEqual(more.estimateCost({ modelId: "azure:gpt-5.5", usage: { input: 1000 }, batch: true, region: "apac" }), { batch: true });
+  close(more.estimateCost({ modelId: "azure:gpt-5.5", usage: { input: 100_000 }, region: "apac" }).totalUSD, 0.6);
+});
+
+test("Azure: models with no half-price batch cache meter give no total with cache reads", () => {
+  // GPT-4.1 batch: $1 in, $4 out, no cached meter. GPT-5.4 batch cached is $0.13, not half of $0.25.
+  close(more.estimateCost({ modelId: "azure:gpt-4.1", usage: { input: M, output: M }, batch: true }).totalUSD, 5);
+  assert.deepEqual(more.estimateCost({ modelId: "azure:gpt-4.1", usage: { input: M, cacheReads: 1 }, batch: true }), { batch: true });
+  close(more.estimateCost({ modelId: "azure:gpt-5.4", usage: { input: 100_000, output: M }, batch: true }).totalUSD, 0.125 + 7.5);
+  assert.deepEqual(more.estimateCost({ modelId: "azure:gpt-5.4", usage: { input: 100_000, cacheReads: 1 }, batch: true }), { batch: true });
+});
+
+test("Azure: GPT-5.4 has no long context batch meter, and GPT-5.6 no batch meter at all", () => {
+  assert.deepEqual(more.estimateCost({ modelId: "azure:gpt-5.4", usage: { input: 300_000 }, batch: true }), { batch: true });
+  assert.deepEqual(more.estimateCost({ modelId: "azure:gpt-5.6-sol", usage, batch: true }), { batch: true });
+});
+
+test("Alibaba: batch input and output are 50% of real time, and batch has no context cache", () => {
+  const c = more.estimateCost({ modelId: "alibaba:qwen3.8-max", usage: { input: M, output: M }, batch: true });
+  close(c.inputUSD, 1);
+  close(c.outputUSD, 3);
+  assert.deepEqual(more.estimateCost({ modelId: "alibaba:qwen3.8-max", usage: { input: M, cacheReads: 1 }, batch: true }), { batch: true });
+  assert.deepEqual(more.estimateCost({ modelId: "alibaba:qwen3.8-max", usage: { input: M, cacheWrites: 1 }, batch: true }), { batch: true });
+});
+
+test("Alibaba: the model list depends on the region", () => {
+  // Qwen4 Max has batch in Beijing (alibaba-cn) but not in Singapore (alibaba).
+  assert.deepEqual(more.estimateCost({ modelId: "alibaba:qwen4-max", usage, batch: true }), { batch: true });
+  close(more.estimateCost({ modelId: "alibaba-cn:qwen4-max", usage, batch: true }).totalUSD, 1.413 / 2);
+  assert.deepEqual(more.estimateCost({ modelId: "alibaba-cn:qwen3.7-max", usage: { input: M, cacheWrites: 1 }, batch: true }), { batch: true });
+});
+
+test("Moonshot: Kimi K3 batch is 60% of the standard price, cache hits and writes included", () => {
+  const c = more.estimateCost({ modelId: "moonshotai:kimi-k3", usage: { input: M, output: M, cacheReads: M, cacheWrites: M }, batch: true });
+  close(c.inputUSD, 1.8);
+  close(c.outputUSD, 9);
+  close(c.cacheReadUSD, 0.18);
+  close(c.cacheWriteUSD, 1.8);
+  assert.deepEqual(more.estimateCost({ modelId: "moonshotai:kimi-k3.2-flash", usage, batch: true }), { batch: true });
+  // Kimi K3.1 Pro on the China platform: $2 / $10 list, $1.20 / $6 in a batch.
+  close(more.estimateCost({ modelId: "moonshotai-cn:kimi-k3.1-pro", usage: { input: M, output: M }, batch: true }).totalUSD, 7.2);
+});
+
+test("Scaleway: Batches API requests are 50% off", () => {
+  close(more.estimateCost({ modelId: "scaleway:some-model", usage: { input: M, output: M }, batch: true }).totalUSD, 0.9);
+});
+
+test("the new lists are exported", () => {
+  assert.ok(AZURE_OPENAI_BATCH_MODELS.has("gpt-5.5"));
+  assert.ok(ALIBABA_BATCH_MODELS["alibaba-cn"].has("qwen4-max"));
+  assert.equal(ALIBABA_BATCH_MODELS.constructor, undefined);
+  assert.ok(MOONSHOT_BATCH_MODELS.has("kimi-k3.1-pro"));
+  assert.equal(BATCH_FACTORS.scaleway, 0.5);
+});
+
+test("bundled data: Azure GPT-5, Alibaba Qwen3.8 Max and Kimi K3 get their batch prices", () => {
+  const u = { input: M, output: M };
+  for (const [id, k] of [["azure:gpt-5", 0.5], ["alibaba:qwen3.8-max", 0.5], ["moonshotai:kimi-k3", 0.6]]) {
+    const list = bundled.estimateCost({ modelId: id, usage: u });
+    close(bundled.estimateCost({ modelId: id, usage: u, batch: true }).totalUSD, list.totalUSD * k);
+  }
 });
