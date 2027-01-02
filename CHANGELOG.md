@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## Unreleased
+
+- Gemini 4 cache writes cost 1.25x the input price. From 2027-01-12 Google bills cache writes on all Gemini 4 models on the Gemini API at 1.25x the service tier's base input rate (pricing and context caching pages, read 2026-12-31). Until then they cost the input price. This applies to Gemini 4 models on `google`, in every service tier, and to Neon, Hydrogen, Helium and Titanium on `google-vertex`, where Vertex lists the same write price from the same date. Carbon and Argon on Vertex list no write price and keep the input price. Batch calls are left out, since Google's batch jobs keep free implicit caching with no write charge for now. A write price listed in the data still wins.
+
 ## 0.14.2
 
 - Azure: batch calls on GPT-5.1 with `region: "apac"` now get a total, which was `{ batch: true }` with no total before. The Azure retail price list (read 2027-01-02) has APAC Data Zone batch meters for GPT-5.1 in every APAC region (Japan East, Australia East, Southeast Asia, Korea Central and others) at $0.75 input, $0.075 cached and $6 output per 1M tokens, 1.2x the global batch meters and half the APAC Data Zone standard ones. GPT-5.2, GPT-5.4 nano and GPT-5.5 have APAC Data Zone standard meters but no batch ones, so an APAC batch call on them still gives no total. Global Batch meters in APAC regions match the US ones, so `region: "global"` is unchanged.

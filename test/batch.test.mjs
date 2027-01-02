@@ -703,3 +703,52 @@ test("bundled data: Azure GPT-5, Alibaba Qwen3.8 Max and Kimi K3 get their batch
     close(bundled.estimateCost({ modelId: id, usage: u, batch: true }).totalUSD, list.totalUSD * k);
   }
 });
+
+test("Gemini 4 cache writes cost 1.25x the tier's input price, except in a batch", () => {
+  const g4 = { input: 3, output: 15, cacheRead: 0.15 };
+  const c = createCatalog([
+    { provider: "google", model: "gemini-4-neon", limits: {}, pricing: g4, modes: { flex: { serviceTier: "flex", pricing: { input: 1.5, output: 7.5, cacheRead: 0.075 } } } },
+    { provider: "google", model: "gemini-4-listed", limits: {}, pricing: { ...g4, cacheWrite: 3.3 } },
+    { provider: "google", model: "gemini-3.8-flash", limits: {}, pricing: g4 },
+    { provider: "google", model: "gemini-helium", limits: {}, pricing: g4 },
+    { provider: "google-vertex", model: "gemini-4-neon", limits: {}, pricing: g4 },
+    { provider: "google-vertex", model: "gemini-4-hydrogen", limits: {}, pricing: g4 },
+    { provider: "google", model: "gemini-4.5-pro", limits: {}, pricing: g4 },
+    { provider: "google-vertex", model: "gemini-helium", limits: {}, pricing: g4 },
+    { provider: "google-vertex", model: "gemini-4-carbon", limits: {}, pricing: g4 },
+    { provider: "openrouter", model: "google/gemini-4-neon", limits: {}, pricing: g4 },
+  ]);
+  const tt = createTariff(c);
+  const w = (modelId, opts = {}) => tt.estimateCost({ modelId, usage: { cacheWrites: M }, ...opts });
+  close(w("google:gemini-4-neon").cacheWriteUSD, 3.75);
+  // The service tier's own input price is the base.
+  close(w("google:gemini-4-neon", { serviceTier: "flex" }).cacheWriteUSD, 1.875);
+  // Batch jobs keep free implicit caching: writes cost the batch input price.
+  close(w("google:gemini-4-neon", { batch: true }).cacheWriteUSD, 1.5);
+  // A listed write price wins.
+  close(w("google:gemini-4-listed").cacheWriteUSD, 3.3);
+  close(w("google:gemini-4.5-pro").cacheWriteUSD, 3.75);
+  // Gemini 3 and earlier don't change; Helium isn't called Gemini 4 on Google's own API.
+  close(w("google:gemini-3.8-flash").cacheWriteUSD, 3);
+  close(w("google:gemini-helium").cacheWriteUSD, 3);
+  // Vertex lists 1.25x for Neon, Hydrogen and Helium, and no write price for Carbon or Argon.
+  close(w("google-vertex:gemini-4-neon").cacheWriteUSD, 3.75);
+  close(w("google-vertex:gemini-4-hydrogen").cacheWriteUSD, 3.75);
+  close(w("google-vertex:gemini-helium").cacheWriteUSD, 3.75);
+  close(w("google-vertex:gemini-4-carbon").cacheWriteUSD, 3);
+  assert.deepEqual(w("google-vertex:gemini-4-neon", { batch: true }), { batch: true });
+  // Other hosts set their own prices.
+  close(w("openrouter:google/gemini-4-neon").cacheWriteUSD, 3);
+  // Reads are unchanged.
+  close(w("google:gemini-4-neon").totalUSD, 3.75);
+  close(tt.estimateCost({ modelId: "google:gemini-4-neon", usage: { cacheReads: M } }).cacheReadUSD, 0.15);
+});
+
+test("bundled Gemini 4 models price cache writes at 1.25x input", () => {
+  const g4 = bundled.listModels({ provider: "google" }).filter((x) => /^gemini-4([.-]|$)/.test(x.model));
+  // Skipped if the models leave the bundled data.
+  for (const x of g4) {
+    const usd = bundled.estimateCost({ modelId: `google:${x.model}`, usage: { cacheWrites: 100_000 } }).cacheWriteUSD;
+    close(usd, ((x.pricing.cacheWrite ?? x.pricing.input * 1.25) * 100_000) / M);
+  }
+});

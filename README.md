@@ -44,6 +44,7 @@ Cache writes are priced by lifetime when the usage says which one was used:
 | Anthropic `cache_creation.ephemeral_1h_input_tokens`, Bedrock `cacheDetails` with `ttl: "1h"` | 2x input |
 | OpenAI `cache_write_tokens_details.ttl_12h_tokens` | 2.5x input (input price on models with no write price) |
 | other cache writes (Anthropic 5m, OpenAI 30m) | the model's cache write price, or the input price if none is listed |
+| Gemini 4 cache writes (`google`, plus the models Vertex lists a write price for) | 1.25x the tier's input price, unless a write price is listed. Batch calls keep the batch input price. |
 
 With explicit buckets, pass `cacheWrites1h` or `cacheWrites12h` as the part of `cacheWrites` that went to the longer cache. To use your own prices, set `cacheWrite1h` / `cacheWrite12h` in a model's `pricing`.
 

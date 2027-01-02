@@ -533,6 +533,28 @@ function vertexClaude(model: Pick<ModelInfo, "provider" | "model">): string | un
   return m?.[1];
 }
 
+/** Gemini models on Vertex that list a cache write price (1.25x input) from Jan 12, 2027. Carbon and Argon list none there. */
+const VERTEX_PAID_WRITES = new Set([
+  "gemini-4-neon",
+  "gemini-4-neon-cyber-permissive",
+  "gemini-4-hydrogen",
+  "gemini-helium",
+  "gemini-helium-cyber-permissive",
+  "gemini-titanium",
+]);
+
+/**
+ * Models that bill cache writes at 1.25x the input price when no write price is listed. From
+ * Jan 12, 2027 Google bills cache writes on all Gemini 4 models on the Gemini API at 1.25x the service
+ * tier's base input rate. Vertex lists the same write price for the models in `VERTEX_PAID_WRITES`.
+ * Batch jobs are left out: they keep free implicit caching with no write charge for now.
+ */
+function paidGeminiWrites(model: Pick<ModelInfo, "provider" | "model">): boolean {
+  const id = geminiId(model.model);
+  if (model.provider === "google") return /^gemini-4([.-]|$)/.test(id);
+  return model.provider === "google-vertex" && VERTEX_PAID_WRITES.has(id);
+}
+
 /** The batch factor for a model, or undefined when token-tariff has no batch price for it. */
 function batchFactor(model: Pick<ModelInfo, "provider" | "model">): number | undefined {
   if (Object.prototype.hasOwnProperty.call(BATCH_FACTORS, model.provider)) return BATCH_FACTORS[model.provider];
@@ -615,7 +637,8 @@ function scaleTier(t: PriceTier, base: Pricing, mode: Pricing): PriceTier {
  * Cost in USD for a model and usage. Returns `{}` when the model has no pricing.
  *
  * Fallbacks: reasoning tokens use the output price unless a reasoning price is
- * listed; cache reads and writes use the input price when no cache price is listed.
+ * listed; cache reads and writes use the input price when no cache price is listed. Gemini 4 cache
+ * writes cost 1.25x the input price instead, outside batch calls (Google's rule from Jan 12, 2027).
  * Anthropic 1h cache writes cost 2x the input price and OpenAI 12h writes 2.5x,
  * unless `cacheWrite1h` / `cacheWrite12h` prices are set.
  * Long-context tiers apply to the whole request once prompt tokens pass the threshold.
@@ -654,8 +677,10 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
   const reasoning = t?.reasoning ?? p.reasoning ?? output;
   const cacheReadListed = (t?.cacheRead ?? p.cacheRead) !== undefined;
   const cacheRead = t?.cacheRead ?? p.cacheRead ?? input;
-  const cacheWrite = t?.cacheWrite ?? p.cacheWrite ?? input;
   const times = (rate: number | undefined, k: number) => (rate === undefined ? undefined : rate * k);
+  // Gemini 4 bills writes at 1.25x the tier's input price, except in a batch (see `paidGeminiWrites`).
+  const geminiWrite = model && batch === undefined && paidGeminiWrites(model) ? times(input, 1.25) : input;
+  const cacheWrite = t?.cacheWrite ?? p.cacheWrite ?? geminiWrite;
   const cacheWrite1h = t?.cacheWrite1h ?? p.cacheWrite1h ?? times(input, 2);
   // Models before GPT-5.6 list no write price and have no write charge.
   const listsWrite = (t?.cacheWrite ?? p.cacheWrite) !== undefined;
