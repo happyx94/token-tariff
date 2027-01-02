@@ -67,7 +67,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "npm run build && npm run test:only",
-    "test:only": "node --test test/cost.test.mjs test/audio.test.mjs test/gateways.test.mjs test/steps.test.mjs test/metadata.test.mjs test/lookup.test.mjs test/modes.test.mjs test/batch.test.mjs test/multipliers.test.mjs test/update-data.test.mjs test/cjs.test.cjs && tsc -p test/tsconfig.json",
+    "test:only": "node --test test/cost.test.mjs test/documented-usage.test.mjs test/audio.test.mjs test/gateways.test.mjs test/steps.test.mjs test/metadata.test.mjs test/lookup.test.mjs test/modes.test.mjs test/batch.test.mjs test/multipliers.test.mjs test/update-data.test.mjs test/cjs.test.cjs && tsc -p test/tsconfig.json",
     "update-data": "node scripts/update-data.mjs",
     "prepack": "npm run build"
   },
