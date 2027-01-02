@@ -2,6 +2,10 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.14.2
+
+- Azure: batch calls on GPT-5.1 with `region: "apac"` now get a total, which was `{ batch: true }` with no total before. The Azure retail price list (read 2027-01-02) has APAC Data Zone batch meters for GPT-5.1 in every APAC region (Japan East, Australia East, Southeast Asia, Korea Central and others) at $0.75 input, $0.075 cached and $6 output per 1M tokens, 1.2x the global batch meters and half the APAC Data Zone standard ones. GPT-5.2, GPT-5.4 nano and GPT-5.5 have APAC Data Zone standard meters but no batch ones, so an APAC batch call on them still gives no total. Global Batch meters in APAC regions match the US ones, so `region: "global"` is unchanged.
+
 ## 0.14.1
 
 - Moonshot: batch pricing for the Kimi K2 models `kimi-k2.7-code` and `kimi-k2.6`, which gave `{ batch: true }` with no total before. Moonshot's BatchJob pricing page (platform.kimi.ai/docs/pricing/batch, read 2027-01-02) lists both at 60% of the standard price: $0.57 input and $2.40 output, with cache hits at $0.114 (K2.7 Code) and $0.10 (K2.6, not the $0.096 that 60% of $0.16 would give). token-tariff follows the listed cache prices on `moonshotai`. The page lists no batch cache write price for them, so a batch call with cache writes gives no total. The main pricing page still names only Kimi K3 and K3.1 Pro for batch, and the model list marks the K2 models deprecated, with retirement expected in late December 2026 (they stay available to accounts made before November 1). The batch page is the more specific source, so it's the one used here.

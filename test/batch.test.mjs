@@ -539,6 +539,20 @@ const more = createTariff(
     { provider: "azure", model: "gpt-5", limits: {}, pricing: { input: 1.25, output: 10, cacheRead: 0.125 } },
     {
       provider: "azure",
+      model: "gpt-5.1",
+      limits: {},
+      pricing: {
+        input: 1.25,
+        output: 10,
+        cacheRead: 0.125,
+        multipliers: [
+          { factor: { text: 1.1 }, when: { region: { in: ["us", "eu"] } } },
+          { factor: { text: 1.2 }, when: { region: { equals: "apac" } } },
+        ],
+      },
+    },
+    {
+      provider: "azure",
       model: "gpt-5.5",
       limits: {},
       pricing: {
@@ -591,9 +605,23 @@ test("Azure: GPT-5.5 long context batch is $5 in, $0.50 cached, $22.50 out, and 
   const dz = more.estimateCost({ modelId: "azure:gpt-5.5", usage: { input: 300_000 }, batch: true, region: "us" });
   close(dz.totalUSD, (300_000 * 5.5) / M);
   assert.equal(dz.multiplier, 1.1);
-  // No APAC batch meter was checked, so the 1.2x APAC rate gives no total in a batch.
+  // GPT-5.5 has an APAC Data Zone standard meter but no APAC batch meter, so an APAC batch call gives no total.
   assert.deepEqual(more.estimateCost({ modelId: "azure:gpt-5.5", usage: { input: 1000 }, batch: true, region: "apac" }), { batch: true });
   close(more.estimateCost({ modelId: "azure:gpt-5.5", usage: { input: 100_000 }, region: "apac" }).totalUSD, 0.6);
+});
+
+test("Azure: GPT-5.1 APAC Data Zone batch meters are $0.75 in, $0.075 cached, $6 out (1.2x global batch)", () => {
+  const usage = { input: M, output: M, cacheReads: M };
+  const c = more.estimateCost({ modelId: "azure:gpt-5.1", usage, batch: true, region: "apac" });
+  close(c.inputUSD, 0.75);
+  close(c.cacheReadUSD, 0.075);
+  close(c.outputUSD, 6);
+  assert.equal(c.multiplier, 1.2);
+  // US Data Zone batch: $0.6875 in, $0.06875 cached, $5.50 out. Global batch: $0.625, $0.0625, $5.
+  close(more.estimateCost({ modelId: "azure:gpt-5.1", usage, batch: true, region: "us" }).totalUSD, 0.6875 + 0.06875 + 5.5);
+  close(more.estimateCost({ modelId: "azure:gpt-5.1", usage, batch: true }).totalUSD, 0.625 + 0.0625 + 5);
+  // Outside a batch the APAC Data Zone standard meters are $1.50 in, $0.15 cached, $12 out.
+  close(more.estimateCost({ modelId: "azure:gpt-5.1", usage, region: "apac" }).totalUSD, 1.5 + 0.15 + 12);
 });
 
 test("Azure: models with no half-price batch cache meter give no total with cache reads", () => {

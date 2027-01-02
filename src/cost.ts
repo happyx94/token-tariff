@@ -457,6 +457,14 @@ const AZURE_BATCH_NO_CACHE = new Set([
 /** Region factors an Azure batch call is priced at: global (1) and Data Zone (1.1), whose batch meters are 1.1x global. */
 const AZURE_BATCH_REGION_FACTORS = new Set([1, 1.1]);
 
+/**
+ * Azure batch models with an APAC Data Zone batch meter. The retail price list (read 2027-01-02, Japan East,
+ * Australia East, Southeast Asia and the other APAC regions) has "GPT 5.1 Batch inp/opt/cd inp Dz" at
+ * $0.75 / $6.00 / $0.075 per 1M, 1.2x the global batch meters. GPT-5.2, GPT-5.4 nano and GPT-5.5 have APAC
+ * Data Zone standard meters but no batch ones, so an APAC batch call on them still gives no total.
+ */
+const AZURE_BATCH_APAC_MODELS = new Set(["gpt-5.1"]);
+
 /** Azure batch models with no batch meter past their long-context threshold. */
 const AZURE_BATCH_NO_TIER = new Set(["gpt-5.4", "gpt-5.4-pro"]);
 
@@ -699,9 +707,12 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
   }
   // Time and region multipliers (DeepSeek peak hours, regional endpoints), on top of mode and batch prices.
   const f = matchingFactors(model, opts);
-  // Azure's batch meters are checked only for global and Data Zone (1.1x) prices: other regional rates give no total.
-  if (batch !== undefined && model?.provider === "azure" && f && !AZURE_BATCH_REGION_FACTORS.has(Math.round(f.input * 1e9) / 1e9)) {
-    return { batch: true };
+  // Azure's batch meters are checked for global, US/EU Data Zone (1.1x) and, on GPT-5.1, APAC Data Zone (1.2x)
+  // prices: other regional rates give no total.
+  if (batch !== undefined && model?.provider === "azure" && f) {
+    const rf = Math.round(f.input * 1e9) / 1e9;
+    const apacOk = rf === 1.2 && AZURE_BATCH_APAC_MODELS.has(lower(model.model));
+    if (!AZURE_BATCH_REGION_FACTORS.has(rf) && !apacOk) return { batch: true };
   }
   let unadjusted: number | undefined;
   if (f) {
