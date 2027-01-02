@@ -187,7 +187,7 @@ function metadataServiceTier(providerMetadata: unknown): string | undefined {
 function modeOptions(opts: ModeOptions | undefined, providerMetadata: unknown): ModeOptions | undefined {
   if (opts?.mode !== undefined || opts?.serviceTier !== undefined || opts?.batch === true) return opts;
   const serviceTier = metadataServiceTier(providerMetadata);
-  return serviceTier !== undefined ? { serviceTier } : opts;
+  return serviceTier !== undefined ? { ...opts, serviceTier } : opts;
 }
 
 /**

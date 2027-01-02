@@ -53,6 +53,7 @@ function row(m) {
     v(c.input_audio),
     v(c.output_audio),
     Object.keys(modes).length ? modes : null,
+    Array.isArray(c.multipliers) && c.multipliers.length ? c.multipliers : null,
   ]);
 }
 

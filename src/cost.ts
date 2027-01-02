@@ -1,4 +1,5 @@
 import type { CostBreakdown, ModelInfo, ModelMode, ModeOptions, PriceTier, Pricing, TokenBuckets, UsageInput } from "./types.js";
+import { matchingFactors } from "./multipliers.js";
 
 const num = (v: unknown): number | undefined =>
   typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
@@ -429,6 +430,9 @@ function scaleTier(t: PriceTier, base: Pricing, mode: Pricing): PriceTier {
  * for Gemini on Vertex, 20% off for the xAI models in `XAI_BATCH_MODELS`). A provider with no factor, or a batch call that also asks for a mode or service
  * tier, gives `{ batch: true }` (plus `mode` when it resolved) and no cost. So does a Vertex batch call
  * with cache writes, since Vertex lists no batch cache write price.
+ *
+ * `opts.at` and `opts.region` apply the model's price multipliers for the time and region of the call
+ * (DeepSeek's peak hours, regional surcharges), on top of mode and batch prices. `multiplier` says by how much.
  */
 export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: ModeOptions): CostBreakdown {
   const m = resolveMode(model, opts);
@@ -499,12 +503,36 @@ export function costFor(model: ModelInfo | undefined, usage: UsageInput, opts?: 
     if (model?.provider === "groq") res.cacheReadUSD = cut(part(b.cacheRead, input));
     res.cacheWriteUSD = cut(res.cacheWriteUSD);
   }
+  // Time and region multipliers (DeepSeek peak hours, regional endpoints), on top of mode and batch prices.
+  const f = matchingFactors(model, opts);
+  let unadjusted: number | undefined;
+  if (f) {
+    const sum = (xs: Array<number | undefined>) => {
+      const defined = xs.filter((v): v is number => v !== undefined);
+      return defined.length ? defined.reduce((a, c) => a + c, 0) : undefined;
+    };
+    unadjusted = sum([res.inputUSD, res.outputUSD, res.reasoningUSD, res.cacheReadUSD, res.cacheWriteUSD]);
+    const audioInUSD = inputAudioUSD !== undefined && res.inputUSD !== undefined ? inputAudioUSD * k : 0;
+    const audioOutUSD = outputAudioUSD !== undefined && res.outputUSD !== undefined ? outputAudioUSD * k : 0;
+    // A text factor leaves audio alone, even when audio is billed at the text price: models.dev
+    // names audio separately when a rule covers it.
+    if (res.inputUSD !== undefined) res.inputUSD = (res.inputUSD - audioInUSD) * f.input + audioInUSD * f.inputAudio;
+    if (res.outputUSD !== undefined) res.outputUSD = (res.outputUSD - audioOutUSD) * f.output + audioOutUSD * f.outputAudio;
+    if (res.reasoningUSD !== undefined) res.reasoningUSD *= f.reasoning;
+    if (res.cacheReadUSD !== undefined) res.cacheReadUSD *= f.cacheRead;
+    if (res.cacheWriteUSD !== undefined) res.cacheWriteUSD *= f.cacheWrite;
+  }
   const parts = [res.inputUSD, res.outputUSD, res.reasoningUSD, res.cacheReadUSD, res.cacheWriteUSD].filter(
     (v): v is number => v !== undefined,
   );
   res.totalUSD = parts.length ? parts.reduce((a, c) => a + c, 0) : undefined;
-  if (inputAudioUSD !== undefined && res.inputUSD !== undefined) res.inputAudioUSD = inputAudioUSD * k;
-  if (outputAudioUSD !== undefined && res.outputUSD !== undefined) res.outputAudioUSD = outputAudioUSD * k;
+  if (inputAudioUSD !== undefined && res.inputUSD !== undefined) res.inputAudioUSD = inputAudioUSD * k * (f?.inputAudio ?? 1);
+  if (outputAudioUSD !== undefined && res.outputUSD !== undefined) res.outputAudioUSD = outputAudioUSD * k * (f?.outputAudio ?? 1);
+  if (f && unadjusted && res.totalUSD !== undefined && res.totalUSD !== unadjusted) {
+    // Rounded so 1.1x reads 1.1, not 1.0999999999999999.
+    const k2 = Math.round((res.totalUSD / unadjusted) * 1e9) / 1e9;
+    if (k2 !== 1) res.multiplier = k2;
+  }
   if (m) res.mode = m.name;
   if (batch !== undefined) res.batch = true;
   return res;

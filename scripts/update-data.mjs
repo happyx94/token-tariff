@@ -4,13 +4,14 @@
 //   node scripts/update-data.mjs                    fetch, validate, write
 //   node scripts/update-data.mjs --input f.json     use a local copy of api.json
 //   node scripts/update-data.mjs --input-v2 f.json  use a local copy of the v2 api.json
-//   node scripts/update-data.mjs --no-v2            v1 only (keeps the last v2 extras)
+//   node scripts/update-data.mjs --no-v2            v1 only (keeps the last v2 extras and multipliers)
 //   node scripts/update-data.mjs --force            skip the change-size checks
 //
 // The v1 api.json is the main source. Text models that models.dev only lists in
 // its experimental v2 API (for example openai:chat-latest) are added from v2 when
 // v1 has no entry with that id. v2 is best effort: if it can't be fetched or looks
 // wrong, the extras from the last catalog are kept and the run carries on.
+// v2 also gives the time and region price multipliers (see cleanMultipliers).
 //
 // Exits non-zero (and writes nothing) when upstream data looks malformed or the
 // change is too large to ship without a human look.
@@ -275,6 +276,146 @@ export function v2CostToV1(cost, reasons = true) {
   });
 }
 
+// --- v2 price multipliers -----------------------------------------------------
+// v2 lists price multipliers per model: `{ when, factor }`, where `when` is a condition on
+// the call and `factor` scales the price. v1 drops them. We keep the ones that depend only
+// on when the call was made or the region it ran in (DeepSeek's peak hours, regional
+// surcharges, dated promos). Batch and service tier rules are left out: token-tariff
+// prices those with its own batch factors and the model's modes, and keeping both would
+// apply the discount twice.
+
+const WHEN_KEYS = {
+  utc_days: ["equals", "in"],
+  utc_hours: ["equals", "lt", "lte", "gt", "gte"],
+  date: ["equals", "lt", "lte", "gt", "gte"],
+  holiday: ["equals", "in"],
+  region: ["equals", "in"],
+};
+const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const WHEN_VALUE = {
+  utc_days: (v) => DAY_NAMES.includes(v),
+  utc_hours: (v) => typeof v === "string" && /^([01]\d|2[0-4]):[0-5]\d$/.test(v),
+  date: (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v),
+  holiday: (v) => typeof v === "string" && /^[A-Z]{2}$/.test(v),
+  region: (v) => typeof v === "string" && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(v),
+};
+const MAX_MULTIPLIERS = 16;
+const MAX_WHEN_DEPTH = 6;
+const MAX_FACTOR = 10;
+
+/** True when `when` uses only the conditions we evaluate, with values we understand. */
+export function supportedWhen(when, depth = 0) {
+  if (!when || typeof when !== "object" || Array.isArray(when) || depth > MAX_WHEN_DEPTH) return false;
+  const keys = Object.keys(when);
+  if (!keys.length) return false;
+  return keys.every((k) => {
+    const v = when[k];
+    if (k === "all" || k === "any")
+      return Array.isArray(v) && v.length > 0 && v.every((x) => supportedWhen(x, depth + 1));
+    if (k === "not") return supportedWhen(v, depth + 1);
+    const ops = WHEN_KEYS[k];
+    if (!ops || !v || typeof v !== "object" || Array.isArray(v) || !Object.keys(v).length) return false;
+    return Object.entries(v).every(([op, x]) => {
+      if (!ops.includes(op)) return false;
+      if (op === "in") return Array.isArray(x) && x.length > 0 && x.every(WHEN_VALUE[k]);
+      return WHEN_VALUE[k](x);
+    });
+  });
+}
+
+const okFactor = (x) => isNum(x) && x >= 0 && x <= MAX_FACTOR;
+
+/** True for the factor shapes token-tariff applies: a number, or per-modality and per-price numbers. */
+export function supportedFactor(f) {
+  if (okFactor(f)) return true;
+  if (!f || typeof f !== "object" || Array.isArray(f)) return false;
+  const side = (s, keys) => {
+    if (okFactor(s)) return true;
+    if (!s || typeof s !== "object" || Array.isArray(s)) return false;
+    return Object.entries(s).every(([k, v]) => keys[k] !== undefined && keys[k](v));
+  };
+  const cache = (c) => side(c, { read: okFactor, write: okFactor });
+  const input = (s) => side(s, { price: okFactor, cache });
+  const output = (s) => side(s, { price: okFactor, reasoning: okFactor });
+  const modality = (m) => side(m, { input, output });
+  // Other modalities (image, video) are billed per unit, which token-tariff doesn't price: skipped.
+  const known = Object.keys(f).filter((k) => k === "text" || k === "audio");
+  return known.length > 0 && known.every((k) => modality(f[k]));
+}
+
+/** The multipliers we keep from a v2 model's `cost.multipliers`, or undefined when none. */
+export function cleanMultipliers(raw) {
+  if (!Array.isArray(raw)) return undefined;
+  const out = [];
+  for (const r of raw) {
+    if (!r || typeof r !== "object" || !supportedWhen(r.when) || !supportedFactor(r.factor)) continue;
+    out.push({ when: r.when, factor: r.factor });
+  }
+  return out.length && out.length <= MAX_MULTIPLIERS ? out : undefined;
+}
+
+/** Whether two v1-shaped costs have the same base text prices (input, output, cache read). */
+const sameBase = (a, b) => !!a && !!b && a.input === b.input && a.output === b.output && a.cache_read === b.cache_read;
+
+/** Rules in the catalog's models, counted. */
+const ruleTotal = (rules) => Object.values(rules).reduce((n, l) => n + l.length, 0);
+
+/**
+ * `{ "<provider>:<id>": multipliers }` for the catalog models that v2 lists multipliers for.
+ * A rule scales the price it was written for, so a model whose v2 base prices differ from the
+ * catalog's gets none (say v1 listed DeepSeek's peak price while v2 kept off-peak plus 2x).
+ */
+export function v2Multipliers(upstreamV2, providers, problems = []) {
+  const out = {};
+  for (const p of Object.keys(providers)) {
+    const models = upstreamV2?.[p]?.models;
+    if (!models || typeof models !== "object") continue;
+    for (const [rawId, m] of Object.entries(models)) {
+      const id = rawId.toLowerCase();
+      if (!providers[p][id]?.cost) continue;
+      const raw = m?.cost?.multipliers;
+      const rules = cleanMultipliers(raw);
+      if (!rules) {
+        if (Array.isArray(raw) && raw.length > MAX_MULTIPLIERS) problems.push(`${p}:${id}: ${raw.length} multipliers, more than ${MAX_MULTIPLIERS}, skipped`);
+        continue;
+      }
+      if (!sameBase(v2CostToV1(m.cost), providers[p][id].cost)) {
+        problems.push(`${p}:${id}: v1 and v2 base prices differ, multipliers skipped`);
+        continue;
+      }
+      out[`${p}:${id}`] = rules;
+    }
+  }
+  return out;
+}
+
+/**
+ * The multipliers recorded in a previous catalog, to keep when v2 is unavailable. With `next`,
+ * only for models whose base prices haven't moved since, so a kept rule scales the price it was
+ * written for.
+ */
+export function previousMultipliers(prev, next) {
+  const out = {};
+  for (const [p, models] of Object.entries(prev?.providers ?? {}))
+    for (const [id, m] of Object.entries(models ?? {})) {
+      const rules = cleanMultipliers(m?.cost?.multipliers);
+      if (!rules) continue;
+      if (next && !sameBase(m.cost, next.providers?.[p]?.[id]?.cost)) continue;
+      out[`${p}:${id}`] = rules;
+    }
+  return out;
+}
+
+/** Sets `cost.multipliers` (in place) on the catalog models listed in `rules`. */
+export function addMultipliers(catalog, rules) {
+  for (const [key, list] of Object.entries(rules)) {
+    const i = key.indexOf(":");
+    const m = catalog.providers[key.slice(0, i)]?.[key.slice(i + 1)];
+    if (m?.cost) m.cost.multipliers = list;
+  }
+  return catalog;
+}
+
 /**
  * Text models in the v2 catalog that v1 doesn't list for the same provider.
  * Returns { "<provider>:<id>": model } in our catalog shape. Never throws on
@@ -363,13 +504,37 @@ export async function resolveExtras(loadV2, upstream, next, prev) {
     const n = Object.keys(extras).length;
     if (n > MAX_V2_EXTRAS) throw new DataError(`${n} v2-only models, more than ${MAX_V2_EXTRAS}`);
     if (n === 0 && Object.keys(kept).length) throw new DataError("v2 gave no extras, the last catalog had some");
-    return { extras, problems };
+    const byP = extrasByProvider(extras);
+    const all = Object.fromEntries(Object.entries(next.providers).map(([p, ms]) => [p, { ...ms, ...byP[p] }]));
+    const multipliers = v2Multipliers(upstreamV2, all, problems);
+    // If most rules vanish at once the v2 shape probably moved: keep the last ones rather than
+    // stopping the v1 refresh (checkChange still stops a real drop in the shipped catalog).
+    const before = ruleTotal(previousMultipliers(prev));
+    const after = ruleTotal(multipliers);
+    if (before >= MIN_MODES_FOR_CHECK && after < before * (1 - MAX_MODE_DROP_RATIO))
+      throw new DataError(`v2 price multipliers dropped from ${before} to ${after}`);
+    return { extras, multipliers, problems };
   } catch (err) {
     // v2 is a bonus, so even an unexpected error (an odd shape we didn't guard)
-    // only costs the fresh extras, not the v1 refresh.
+    // only costs the fresh extras and multipliers, not the v1 refresh.
     const why = err instanceof DataError ? err.message : `unexpected error: ${err instanceof Error ? err.message : err}`;
-    return { extras: kept, problems: [], warning: `v2 skipped, keeping the last v2 extras: ${why}` };
+    return {
+      extras: kept,
+      multipliers: previousMultipliers(prev, next),
+      problems: [],
+      warning: `v2 skipped, keeping the last v2 extras and multipliers: ${why}`,
+    };
   }
+}
+
+/** Extras grouped by provider, in the `providers` shape. */
+function extrasByProvider(extras) {
+  const out = {};
+  for (const [key, m] of Object.entries(extras)) {
+    const i = key.indexOf(":");
+    (out[key.slice(0, i)] ??= {})[key.slice(i + 1)] = m;
+  }
+  return out;
 }
 
 /** Adds extras to `catalog` (in place) and records their keys in `catalog.v2_only`. */
@@ -438,7 +603,13 @@ export function checkChange(prev, next) {
   const modesAfter = modeCount(b);
   if (modesBefore >= MIN_MODES_FOR_CHECK && modesAfter < modesBefore * (1 - MAX_MODE_DROP_RATIO))
     throw new DataError(`modes dropped from ${modesBefore} to ${modesAfter}`);
-  return { before: a.size, after: b.size, bigPriceChanges: big, modesBefore, modesAfter };
+  // Same for price multipliers: losing most at once would quietly drop peak and regional prices.
+  const ruleCount = (m) => [...m.values()].reduce((n, x) => n + (Array.isArray(x.cost?.multipliers) ? x.cost.multipliers.length : 0), 0);
+  const rulesBefore = ruleCount(a);
+  const rulesAfter = ruleCount(b);
+  if (rulesBefore >= MIN_MODES_FOR_CHECK && rulesAfter < rulesBefore * (1 - MAX_MODE_DROP_RATIO))
+    throw new DataError(`price multipliers dropped from ${rulesBefore} to ${rulesAfter}`);
+  return { before: a.size, after: b.size, bigPriceChanges: big, modesBefore, modesAfter, rulesBefore, rulesAfter };
 }
 
 function sortKeys(o) {
@@ -503,6 +674,7 @@ async function main() {
   const prev = prevText ? JSON.parse(prevText) : null;
 
   let extras = previousExtras(prev);
+  let multipliers = previousMultipliers(prev, next);
   if (!args.includes("--no-v2")) {
     const inputV2 = arg("--input-v2");
     // A local file is read up front, so a bad path or bad JSON fails the run.
@@ -515,9 +687,11 @@ async function main() {
       if (process.env.GITHUB_ACTIONS) console.log(`::warning title=v2 skipped::${res.warning.replace(/\r?\n/g, " ")}`);
     }
     extras = res.extras;
+    multipliers = res.multipliers;
   }
   addExtras(next, extras);
-  console.log(`v2-only models added: ${next.v2_only?.length ?? 0}`);
+  addMultipliers(next, multipliers);
+  console.log(`v2-only models added: ${next.v2_only?.length ?? 0}, models with price multipliers: ${Object.keys(multipliers).length}`);
 
   const nextText = serialize(next);
   const changed = prevText !== nextText;

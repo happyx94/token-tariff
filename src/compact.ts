@@ -1,14 +1,16 @@
 import type { Catalog, ModelInfo, ModelMode, PriceTier, Pricing } from "./types.js";
+import { parseMultipliers } from "./multipliers.js";
 
 /**
  * Compact row: [name, context, inputLimit, outputLimit, input, output, cacheRead,
- * cacheWrite, reasoning, tiers, status, inputAudio, outputAudio, modes]. Trailing empty fields are dropped.
+ * cacheWrite, reasoning, tiers, status, inputAudio, outputAudio, modes, multipliers]. Trailing empty fields are dropped.
+ * `multipliers` is the models.dev list as is (see `PriceMultiplier`).
  * Tier row: [above, input, output, cacheRead, cacheWrite, reasoning, inputAudio, outputAudio].
  * Mode row, keyed by mode name: [serviceTier, input, output, cacheRead, cacheWrite, reasoning, inputAudio, outputAudio].
  */
 export type CompactModeRow = Array<string | number | null>;
 export type CompactRow = Array<
-  string | number | null | Array<Array<number | null>> | Record<string, CompactModeRow>
+  string | number | null | Array<Array<number | null>> | Record<string, CompactModeRow> | unknown[]
 >;
 export interface CompactData {
   v: 1;
@@ -51,7 +53,7 @@ export function decodeCompact(data: CompactData): Catalog {
   for (const [provider, models] of Object.entries(data.p)) {
     const out: Record<string, ModelInfo> = {};
     for (const [model, row] of Object.entries(models)) {
-      const [name, ctx, inLim, outLim, pIn, pOut, pCR, pCW, pR, tiers, status, pInA, pOutA, modes] = row;
+      const [name, ctx, inLim, outLim, pIn, pOut, pCR, pCW, pR, tiers, status, pInA, pOutA, modes, rules] = row;
       const info: ModelInfo = { id: `${provider}:${model}`, provider, model, limits: {} };
       if (typeof name === "string" && name) info.name = name;
       if (n(ctx) !== undefined) info.limits.context = ctx as number;
@@ -65,7 +67,9 @@ export function decodeCompact(data: CompactData): Catalog {
       if (n(pR) !== undefined) p.reasoning = pR as number;
       if (n(pInA) !== undefined) p.inputAudio = pInA as number;
       if (n(pOutA) !== undefined) p.outputAudio = pOutA as number;
-      if (Array.isArray(tiers) && tiers.length) p.tiers = tiers.map(tierFrom);
+      if (Array.isArray(tiers) && tiers.length) p.tiers = (tiers as Array<Array<number | null>>).map(tierFrom);
+      const multipliers = parseMultipliers(rules);
+      if (multipliers) p.multipliers = multipliers;
       if (Object.keys(p).length) info.pricing = p;
       if (modes && typeof modes === "object" && !Array.isArray(modes)) {
         const out: Record<string, ModelMode> = {};

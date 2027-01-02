@@ -116,6 +116,23 @@ estimateStepsCost(steps, { batch: true });
 - Batch calls run at the standard tier, so a batch call that also asks for a mode or a non-standard service tier (`mode: "fast"`, `serviceTier: "flex"`) gives no total either. A service tier in `providerMetadata` isn't read when `batch` is set.
 - The result has `batch: true`. The factors are in `BATCH_FACTORS` and `XAI_BATCH_MODELS` from `token-tariff/core`.
 
+### Peak hours and regions
+
+Some prices depend on when or where a call ran. DeepSeek charges twice its off-peak price on weekdays from 01:00 to 04:00 and from 06:00 to 10:00 UTC, except on Chinese public holidays. Anthropic charges 1.1x for US-only inference, and some providers (OpenAI, Azure, Vertex, Mistral) charge more on regional endpoints than on their global one. Pass `at` (when the call was made) and `region` to price those:
+
+```ts
+estimateCost({ modelId: "deepseek:deepseek-flash", usage, at: new Date() });
+// { ..., totalUSD, multiplier: 2 } at peak hours
+estimateCost({ modelId: "anthropic:claude-sonnet-5-5", usage, region: "us" });
+estimateStepsCost(steps, { at: result.response.timestamp });
+```
+
+- Without `at` or `region`, nothing changes: you get the list price, which for DeepSeek is the off-peak rate.
+- `at` takes a `Date`, epoch milliseconds or an ISO 8601 string. A string with no offset (`"2027-01-04T02:00:00"`) is read as UTC. `region` uses models.dev's names: `global`, `us`, `eu`, `apac`.
+- token-tariff has no holiday calendar, so a DeepSeek call at a weekday peak hour on a Chinese public holiday is priced at the peak rate. Pass `isHoliday: (country, at) => boolean` to say which days are holidays. `country` is `"CN"` for DeepSeek, and `at` is the exact call time, so check the date in China's time zone (Asia/Shanghai).
+- The multipliers come from models.dev's v2 API, which the daily refresh reads, and sit in `pricing.multipliers` on each model. They stack on mode and batch prices. A result that one changed has `multiplier` (total divided by the total without it). models.dev's batch and service tier multipliers aren't used, since `batch` and the model's modes already price those.
+- DeepSeek models get the peak rule even with a catalog that has no multipliers, such as one from `fetchModels()`. It's exported as `DEEPSEEK_PEAK` from `token-tariff/core`.
+
 ### Gateway costs (OpenRouter, AI Gateway)
 
 OpenRouter and Vercel AI Gateway send back what they charged. Pass the call's `providerMetadata` and that figure comes back in `reported`, next to token-tariff's own numbers. It is never mixed into `totalUSD`:
@@ -276,12 +293,12 @@ About 40 KB gzipped for the main entry, most of it data. `token-tariff/core` is 
 Not covered:
 
 - Token counting. Use your provider's usage numbers or a tokenizer.
-- Batch pricing on providers other than OpenAI, Anthropic, Google, Mistral, Groq and xAI (Gemini on Vertex aside), service tiers models.dev doesn't list for a model, regional pricing, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
+- Batch pricing on providers other than OpenAI, Anthropic, Google, Mistral, Groq and xAI (Gemini on Vertex aside), service tiers models.dev doesn't list for a model, regional pricing models.dev doesn't list, per-request or tool fees, image pricing, and audio billed by the minute or character (Whisper, text to speech).
 - Prices are list prices from models.dev. They can lag a provider's page by a day or more.
 
 ## Data updates
 
-A scheduled workflow pulls models.dev daily, validates it (types, ranges, required providers and models, limits on how much can change at once), runs the tests, and when the data changed, publishes a patch release. Large or odd changes stop the run for a manual look. If the v2 API can't be read, or its prices stop matching v1 for models both list, the run keeps the v2 models from the last release and carries on.
+A scheduled workflow pulls models.dev daily, validates it (types, ranges, required providers and models, limits on how much can change at once), runs the tests, and when the data changed, publishes a patch release. Large or odd changes stop the run for a manual look. If the v2 API can't be read, or its prices stop matching v1 for models both list, the run keeps the v2 models and price multipliers from the last release and carries on.
 
 ## License
 

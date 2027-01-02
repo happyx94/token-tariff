@@ -13,6 +13,48 @@ export interface PriceTier {
   outputAudio?: number;
 }
 
+/**
+ * A condition on a call, in models.dev's format. Keys in one object must all hold; `all`, `any` and
+ * `not` combine conditions. token-tariff evaluates `utc_days` ("mon".."sun"), `utc_hours` ("HH:MM", UTC),
+ * `date` ("YYYY-MM-DD", UTC), `holiday` (a country code, see `ModeOptions.isHoliday`) and `region`, with
+ * the operators `equals`, `in`, `lt`, `lte`, `gt` and `gte`.
+ */
+export interface PriceCondition {
+  utc_days?: { equals?: string; in?: string[] };
+  utc_hours?: { equals?: string; lt?: string; lte?: string; gt?: string; gte?: string };
+  date?: { equals?: string; lt?: string; lte?: string; gt?: string; gte?: string };
+  holiday?: { equals?: string; in?: string[] };
+  region?: { equals?: string; in?: string[] };
+  all?: PriceCondition[];
+  any?: PriceCondition[];
+  not?: PriceCondition;
+}
+
+/** A factor for one side of a modality: a number for every price on that side, or per price. */
+export type PriceFactorInput = number | { price?: number; cache?: { read?: number; write?: number } };
+export type PriceFactorOutput = number | { price?: number; reasoning?: number };
+
+/**
+ * How much a matching multiplier scales the price: a number for every token price, or per modality
+ * (`text`, `audio`) and per price. A price a factor doesn't name is left as is, except reasoning, which
+ * follows the output factor.
+ */
+export type PriceFactor =
+  | number
+  | {
+      text?: number | { input?: PriceFactorInput; output?: PriceFactorOutput };
+      audio?: number | { input?: PriceFactorInput; output?: PriceFactorOutput };
+    };
+
+/**
+ * A price that changes with when or where the call ran, from models.dev: DeepSeek's peak hours (2x),
+ * regional endpoints (1.1x outside `global` on some providers), dated promos. See `ModeOptions.at`.
+ */
+export interface PriceMultiplier {
+  when: PriceCondition;
+  factor: PriceFactor;
+}
+
 /** Prices are USD per 1M tokens. */
 export interface Pricing {
   input?: number;
@@ -31,6 +73,12 @@ export interface Pricing {
   /** Audio output. Only set when listed; audio output uses `output` otherwise. */
   outputAudio?: number;
   tiers?: PriceTier[];
+  /**
+   * Price multipliers for the time or region of the call. They apply only when `at` or `region` is
+   * passed, on top of the model's or mode's prices and any batch discount. models.dev's batch and
+   * service tier multipliers aren't kept here: `batch` and the model's modes price those.
+   */
+  multipliers?: PriceMultiplier[];
 }
 
 export interface ModelLimits {
@@ -102,6 +150,8 @@ export interface ModelsDevModel {
       cache_read?: number;
       cache_write?: number;
     };
+    /** Not in models.dev's v1 API; token-tariff's bundled data carries v2's time and region multipliers here. */
+    multipliers?: unknown[];
   };
   experimental?: {
     modes?: Record<
@@ -162,6 +212,28 @@ export interface ModeOptions {
    * doesn't know counts as another provider. With `batch`, a service tier from `providerMetadata` isn't read.
    */
   batch?: boolean;
+  /**
+   * When the call was made: a `Date`, epoch milliseconds or an ISO 8601 string (one with no offset,
+   * such as "2027-01-04T02:00:00", is read as UTC). Turns on the model's
+   * time-based prices, such as DeepSeek's peak hours (double the off-peak price on weekdays 01:00-04:00
+   * and 06:00-10:00 UTC, except Chinese public holidays). Without it (or with an invalid time), those
+   * prices are left out and the list price is used, as in earlier versions.
+   */
+  at?: Date | number | string | null;
+  /**
+   * The region the call ran in, as models.dev names it: "global", "us", "eu", "apac". Turns on
+   * regional prices, such as Anthropic's 1.1x for US-only inference or the 1.1x some providers charge
+   * outside their global endpoint. Without it, those prices are left out.
+   */
+  region?: string | null;
+  /**
+   * Whether `at` falls on a public holiday in `country` (an ISO 3166 code such as "CN"). token-tariff
+   * has no holiday calendar, so without this a holiday counts as a normal day: a DeepSeek call at a
+   * weekday peak hour on a Chinese holiday is priced at the peak rate. `at` is the exact call time:
+   * check the date in the country's own time zone (Asia/Shanghai for "CN"). A hook that throws is
+   * treated as not knowing, so the rule doesn't apply.
+   */
+  isHoliday?: (country: string, at: Date) => boolean;
 }
 
 export interface CatalogOptions {
@@ -246,6 +318,11 @@ export interface CostBreakdown {
    * has no batch price for the provider, or the mode can't run in a batch.
    */
   batch?: true;
+  /**
+   * Set when a price multiplier (`at` or `region`) changed the cost: the total divided by what it would
+   * have been without multipliers, e.g. 2 for a DeepSeek call at peak hours.
+   */
+  multiplier?: number;
 }
 
 /** CostBreakdown plus the extra field names tokenlens' getTokenCosts returned. */

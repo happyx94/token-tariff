@@ -9,6 +9,7 @@ import type {
   PriceTier,
   Pricing,
 } from "./types.js";
+import { parseMultipliers } from "./multipliers.js";
 
 /** First-party providers win when a model id is given without a provider. */
 const PROVIDER_PRIORITY = [
@@ -117,6 +118,8 @@ function pricingFromModelsDev(cost: ModelsDevModel["cost"]): Pricing | undefined
     tiers.push(tier);
   }
   if (tiers.length) p.tiers = tiers.sort((a, b) => a.above - b.above);
+  const multipliers = parseMultipliers(cost.multipliers);
+  if (multipliers && Object.keys(p).length) p.multipliers = multipliers;
   return Object.keys(p).length ? p : undefined;
 }
 

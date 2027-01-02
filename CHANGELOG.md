@@ -2,6 +2,13 @@
 
 Data-only releases (patch versions published by the daily refresh) are not listed here.
 
+## 0.13.0
+
+- Peak-hour and regional prices. DeepSeek's Models & Pricing page (read 2027-01-02) lists off-peak rates at half the peak rates, with peak from 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday through Friday, excluding Chinese public holidays. The bundled prices are the off-peak ones, so weekday peak calls came out at half their cost. Pass `at` with the call time and DeepSeek calls in those hours are priced at the peak rate (for `deepseek-flash`: $0.30 input, $0.006 cache hit, $1.20 output per 1M tokens). Pass `isHoliday` to mark Chinese public holidays off-peak; without it they count as normal days.
+- The rules come from models.dev's v2 API, which lists price multipliers that its v1 API drops. The daily refresh now keeps the ones that depend only on the time or region of a call and stores them as `pricing.multipliers`. Pass `region` (`"us"`, `"eu"`, `"global"`, ...) for regional prices, such as Anthropic's 1.1x for US-only inference and the surcharge some providers charge outside their global endpoint. The batch and service tier multipliers aren't used, since `batch` and the model's modes price those already.
+- `at` takes a `Date`, epoch milliseconds or an ISO 8601 string; a string with no offset is read as UTC. Without `at` or `region`, costs are the same as before. A cost that a multiplier changed has `multiplier` set (2 for a DeepSeek peak call).
+- DeepSeek models get the peak rule even in a catalog without multipliers, such as one from `fetchModels()`. It's exported as `DEEPSEEK_PEAK`.
+
 ## 0.12.2
 
 - Fix: cache writes in Alibaba's OpenAI-compatible chat completions usage were billed at the input price. Qwen models before Qwen4 report them only as `prompt_tokens_details.cache_creation_input_tokens`, which token-tariff didn't read there. Alibaba bills explicit cache writes at 125% of the input price, so those calls came out low. Qwen4 also sends `cache_write_tokens` and is read as before. (#9, thanks @am2rican5)
